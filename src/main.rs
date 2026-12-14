@@ -29,7 +29,21 @@ fn unavailable() -> Outcome {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|err| {
+        // Parsing failed before clap could return the global flag.
+        if err.use_stderr()
+            && std::env::args_os()
+                .skip(1)
+                .take_while(|arg| arg != "--")
+                .any(|arg| arg == "--json")
+        {
+            println!(
+                "{}",
+                json!({"schema_version":1,"error":"Invalid arguments"})
+            );
+        }
+        err.exit()
+    });
     let result = match cli.command {
         Command::Inspector(cmd) => cmd.run(),
         Command::Bench(cmd) => cmd.run(),
