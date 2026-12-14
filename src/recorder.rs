@@ -90,6 +90,24 @@ pub struct Window {
 }
 impl Window {
     fn append(&mut self, event: Record) {
+        // Only discard history when the mark or its first successor needs room.
+        // Later overflow can replace the tail without displacing this window's mark.
+        let own_mark = |r: &Record| r.kind == Kind::Mark && r.object_id == self.id;
+        if self.events.len() >= LIMIT
+            && (own_mark(&event) || self.events.last().is_some_and(own_mark))
+        {
+            let count = self.events.len() + 2 - LIMIT;
+            let lost = self.events[..count]
+                .iter()
+                .map(|r| r.lost.unwrap_or(1))
+                .sum();
+            self.events.drain(..count - 1);
+            self.start = self.events[1].t_ns;
+            let mut gap = Record::new(self.start, Kind::Gap, Op::Overflow, 0);
+            gap.seq = self.events[0].seq;
+            gap.lost = Some(lost);
+            self.events[0] = gap;
+        }
         if self.events.len() < LIMIT {
             self.events.push(event);
         } else {
@@ -201,20 +219,6 @@ impl Recorder {
         }
         events.sort_by_key(|r| r.seq);
         events.extend(&self.history);
-        // Reserve space for the mark, including at capacity.
-        let mut omitted = 0;
-        if events.len() >= LIMIT - 1 {
-            omitted = (events.len() + 3 - LIMIT) as u64;
-            let lost = events
-                .drain(..omitted as usize)
-                .map(|r| r.lost.unwrap_or(1))
-                .sum();
-            let mut gap = Record::new(events[0].t_ns, Kind::Gap, Op::Overflow, 0);
-            gap.seq = events[0].seq - 1;
-            gap.lost = Some(lost);
-            events.insert(0, gap);
-        }
-        let start = if omitted > 0 { events[0].t_ns } else { start };
         self.active.push(Window {
             id: self.marks,
             mark: now,
@@ -283,6 +287,30 @@ mod tests {
         for (i, w) in windows.iter().enumerate() {
             assert_eq!((w.start, w.end), (-1 - i as i64, 5 - i as i64));
             assert_eq!(w.events[i + 1].t_ns, 0);
+        }
+    }
+
+    #[test]
+    fn exact_capacity_only_reports_loss_when_another_event_arrives() {
+        for extra in 0..=2 {
+            let mut r = Recorder::new(0, 30, 10);
+            for _ in 1..LIMIT {
+                r.push(link(0, Op::Add));
+            }
+            r.mark(1).unwrap();
+            for t in 0..extra {
+                r.push(link(2 + t, Op::Remove));
+            }
+            let w = r.take(12, false).pop().unwrap();
+            assert_eq!(w.events.len(), LIMIT);
+            assert_eq!(w.events.iter().filter(|e| e.kind == Kind::Mark).count(), 1);
+            assert!(w.events.windows(2).all(|p| p[0].seq < p[1].seq));
+            let gaps = w.events.iter().filter(|e| e.kind == Kind::Gap).count();
+            let lost: u64 = w.events.iter().filter_map(|e| e.lost).sum();
+            assert_eq!(lost, extra as u64 + gaps as u64);
+            if extra == 0 {
+                assert_eq!(gaps, 0);
+            }
         }
     }
 
