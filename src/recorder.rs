@@ -1,0 +1,304 @@
+//! Single-writer history. All timestamps are monotonic nanoseconds in receipt order.
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, VecDeque};
+
+const LIMIT: usize = 65_536;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Node,
+    Port,
+    Link,
+    Default,
+    Mark,
+    Gap,
+    Load,
+    Trial,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Op {
+    Snapshot,
+    Add,
+    Remove,
+    Change,
+    Dropout,
+    Overflow,
+    Lost,
+    Sample,
+    Start,
+    Stop,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Source {
+    Registry,
+    Metadata,
+    Control,
+    Host,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Record {
+    pub seq: u64,
+    pub t_ns: i64,
+    pub kind: Kind,
+    pub source: Source,
+    pub epoch: u64,
+    pub object_id: u64,
+    pub generation: u64,
+    pub op: Op,
+    pub from: Option<u64>,
+    pub to: Option<u64>,
+    pub trial_id: Option<u64>,
+    pub lost: Option<u64>,
+}
+impl Record {
+    pub fn new(t_ns: i64, kind: Kind, op: Op, object_id: u64) -> Self {
+        let source = match kind {
+            Kind::Default => Source::Metadata,
+            Kind::Load => Source::Host,
+            Kind::Mark | Kind::Gap | Kind::Trial => Source::Control,
+            _ => Source::Registry,
+        };
+        Self {
+            seq: 0,
+            t_ns,
+            kind,
+            source,
+            epoch: 1,
+            object_id,
+            generation: 1,
+            op,
+            from: None,
+            to: None,
+            trial_id: None,
+            lost: None,
+        }
+    }
+}
+
+pub struct Window {
+    pub id: u64,
+    pub mark: i64,
+    pub start: i64,
+    pub end: i64,
+    pub events: Vec<Record>,
+    pub omitted: u64,
+}
+impl Window {
+    fn append(&mut self, event: Record) {
+        if self.events.len() < LIMIT {
+            self.events.push(event);
+        } else {
+            self.omitted += 1;
+        }
+    }
+    fn finish(mut self, now: i64) -> Self {
+        self.end = self.end.min(now);
+        if self.omitted > 0 {
+            let last = self.events.last_mut().unwrap();
+            // Account for the row displaced by the gap itself.
+            self.omitted += 1;
+            last.kind = Kind::Gap;
+            last.source = Source::Control;
+            last.op = Op::Overflow;
+            last.lost = Some(self.omitted);
+            self.end = last.t_ns;
+        }
+        for row in &mut self.events {
+            row.t_ns -= self.mark;
+        }
+        self.start -= self.mark;
+        self.end -= self.mark;
+        self
+    }
+}
+
+pub struct Recorder {
+    before: i64,
+    after: i64,
+    start: i64,
+    seq: u64,
+    marks: u64,
+    baseline: BTreeMap<(Kind, u64), Record>,
+    history: VecDeque<Record>,
+    active: Vec<Window>,
+    overflow: Option<Record>,
+}
+impl Recorder {
+    pub fn new(start: i64, before: i64, after: i64) -> Self {
+        Self {
+            start,
+            before,
+            after,
+            seq: 0,
+            marks: 0,
+            baseline: BTreeMap::new(),
+            history: VecDeque::new(),
+            active: vec![],
+            overflow: None,
+        }
+    }
+    fn expire(&mut self, now: i64) {
+        let cutoff = now - self.before;
+        while self.history.front().is_some_and(|r| r.t_ns < cutoff) {
+            let r = self.history.pop_front().unwrap();
+            let key = (r.kind, r.object_id);
+            match r.kind {
+                Kind::Gap => self.baseline.clear(),
+                Kind::Link | Kind::Node | Kind::Port | Kind::Default => {
+                    if r.op == Op::Remove {
+                        self.baseline.remove(&key);
+                    } else {
+                        self.baseline.insert(key, r);
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+    pub fn push(&mut self, mut row: Record) {
+        self.expire(row.t_ns);
+        self.seq += 1;
+        row.seq = self.seq;
+        for window in &mut self.active {
+            if row.t_ns <= window.end {
+                window.append(row);
+            }
+        }
+        if self.history.len() == LIMIT {
+            let old = self.history.pop_front().unwrap();
+            self.baseline.clear();
+            let mut gap = Record::new(old.t_ns, Kind::Gap, Op::Overflow, 0);
+            gap.seq = old.seq;
+            gap.lost = Some(self.overflow.and_then(|g| g.lost).unwrap_or(0) + 1);
+            self.overflow = Some(gap);
+            self.start = old.t_ns;
+        }
+        self.history.push_back(row);
+    }
+    pub fn mark(&mut self, now: i64) -> Result<u64, &'static str> {
+        if self.active.len() >= 4 {
+            return Err("four windows already open");
+        }
+        self.expire(now);
+        self.marks += 1;
+        let start = self.start.max(now - self.before);
+        let mut events = Vec::new();
+        if let Some(mut gap) = self.overflow {
+            gap.t_ns = start;
+            events.push(gap);
+        }
+        for &r in self.baseline.values() {
+            events.push(Record {
+                op: Op::Snapshot,
+                t_ns: start,
+                ..r
+            });
+        }
+        events.sort_by_key(|r| r.seq);
+        events.extend(&self.history);
+        // Reserve space for the mark, including at capacity.
+        let mut omitted = 0;
+        if events.len() >= LIMIT - 1 {
+            omitted = (events.len() + 3 - LIMIT) as u64;
+            let lost = events
+                .drain(..omitted as usize)
+                .map(|r| r.lost.unwrap_or(1))
+                .sum();
+            let mut gap = Record::new(events[0].t_ns, Kind::Gap, Op::Overflow, 0);
+            gap.seq = events[0].seq - 1;
+            gap.lost = Some(lost);
+            events.insert(0, gap);
+        }
+        let start = if omitted > 0 { events[0].t_ns } else { start };
+        self.active.push(Window {
+            id: self.marks,
+            mark: now,
+            start,
+            end: now + self.after,
+            events,
+            omitted: 0,
+        });
+        self.push(Record::new(now, Kind::Mark, Op::Dropout, self.marks));
+        Ok(self.marks)
+    }
+    // Close only after every event at the inclusive endpoint has been processed.
+    pub fn take(&mut self, now: i64, stop: bool) -> Vec<Window> {
+        self.active
+            .extract_if(.., |w| stop || now > w.end)
+            .map(|w| w.finish(now))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(t: i64, op: Op) -> Record {
+        Record {
+            from: Some(1),
+            to: Some(2),
+            ..Record::new(t, Kind::Link, op, 3)
+        }
+    }
+
+    #[test]
+    fn switch_at_inclusive_edges_and_baseline() {
+        let mut r = Recorder::new(0, 10, 5);
+        r.push(link(1, Op::Add));
+        r.push(link(10, Op::Remove));
+        r.mark(20).unwrap();
+        r.push(link(25, Op::Add));
+        assert!(r.take(25, false).is_empty());
+        r.push(link(26, Op::Remove));
+        let w = r.take(26, false).pop().unwrap();
+        assert_eq!(
+            w.events.iter().map(|r| (r.t_ns, r.op)).collect::<Vec<_>>(),
+            [
+                (-10, Op::Snapshot),
+                (-10, Op::Remove),
+                (0, Op::Dropout),
+                (5, Op::Add)
+            ]
+        );
+        assert!(w.events.windows(2).all(|p| p[0].seq < p[1].seq));
+    }
+
+    #[test]
+    fn no_mark_no_output_and_independent_partial_windows() {
+        let mut r = Recorder::new(10, 30, 10);
+        r.push(link(10, Op::Add));
+        assert!(r.take(11, true).is_empty());
+        for n in 1..=4 {
+            assert_eq!(r.mark(10 + n), Ok(n as u64));
+        }
+        assert!(r.mark(15).is_err());
+        let windows = r.take(16, true);
+        assert_eq!(windows.len(), 4);
+        for (i, w) in windows.iter().enumerate() {
+            assert_eq!((w.start, w.end), (-1 - i as i64, 5 - i as i64));
+            assert_eq!(w.events[i + 1].t_ns, 0);
+        }
+    }
+
+    #[test]
+    fn overflow_keeps_mark_and_signals_loss_on_both_sides() {
+        let mut r = Recorder::new(0, 30, 10);
+        for _ in 0..=LIMIT {
+            r.push(link(0, Op::Add));
+        }
+        r.mark(1).unwrap();
+        r.push(link(2, Op::Remove));
+        r.push(link(3, Op::Add));
+        let w = r.take(12, false).pop().unwrap();
+        assert_eq!(w.events.len(), LIMIT);
+        assert_eq!(w.events.first().unwrap().kind, Kind::Gap);
+        assert_eq!(w.events.last().unwrap().lost, Some(2));
+        assert!(w.events.iter().any(|e| e.kind == Kind::Mark));
+    }
+}

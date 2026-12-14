@@ -3,7 +3,7 @@
 Someone tells you mid-call, "Your voice just cut out." Since the last app update, the captions sometimes lag.
 Naberius is a Rust CLI that investigates both of these on your own PC, using the shipped apps you already use, exactly as they are.
 
-**Naberius is currently in the design phase.** The first targets are Linux / PipeWire and ASTAROT. The `naberius` command cannot be run yet.
+**Early implementation.** Run `cargo test` or `cargo run -- --help` on Linux. The CLI accepts the planned commands. Unavailable operations exit with status 4. The workflows below describe the intended first release.
 
 ## Find out what changed when the audio cut out
 
