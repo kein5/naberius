@@ -12,7 +12,7 @@ pub(crate) enum Axis {
 pub(crate) enum Bench {
     Preflight {
         scenario: PathBuf,
-        #[arg(long)]
+        #[arg(long, value_parser = crate::parse_target)]
         target: String,
     },
     Calibrate {
@@ -21,7 +21,7 @@ pub(crate) enum Bench {
     },
     Run {
         scenario: PathBuf,
-        #[arg(long)]
+        #[arg(long, value_parser = crate::parse_target)]
         target: String,
         #[arg(long)]
         version: String,

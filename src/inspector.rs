@@ -17,11 +17,11 @@ fn seconds(value: &str, min: u8, max: u8) -> Result<u8, String> {
 #[derive(Subcommand)]
 pub(crate) enum Inspector {
     Doctor {
-        #[arg(long)]
+        #[arg(long, value_parser = crate::parse_target)]
         target: Option<String>,
     },
     Diagnose {
-        #[arg(long)]
+        #[arg(long, value_parser = crate::parse_target)]
         target: String,
         #[arg(long,default_value="30s",value_parser=|s:&str|seconds(s,1,120))]
         before: u8,

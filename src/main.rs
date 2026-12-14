@@ -15,6 +15,17 @@ struct Cli {
     command: Command,
 }
 
+fn parse_target(value: &str) -> Result<String, &'static str> {
+    if value.is_empty()
+        || value
+            .strip_prefix("serial:")
+            .is_some_and(|n| n.parse::<u64>().is_err())
+    {
+        return Err("expected an application name or serial:NUMBER");
+    }
+    Ok(value.to_owned())
+}
+
 #[derive(Subcommand)]
 enum Command {
     #[command(flatten)]
