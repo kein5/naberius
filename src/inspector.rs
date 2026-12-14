@@ -48,6 +48,11 @@ pub(crate) enum Inspector {
 }
 impl Inspector {
     pub fn run(self) -> crate::Outcome {
-        crate::unavailable()
+        match self {
+            Self::Report { dir, out, .. } => {
+                crate::report::run(&dir, out.as_deref()).map_err(|e| (1, e.to_string()))
+            }
+            _ => crate::unavailable(),
+        }
     }
 }
