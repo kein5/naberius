@@ -18,9 +18,23 @@
 
 独立した変更は `main` から分岐する。未マージの変更に依存する場合は、先行 PR のブランチから分岐し、そのブランチを比較先にして今回の差分だけをレビューできるようにする。先行 PR がマージされたら比較先と差分を再確認する。
 
+### コミット形式と検査
+
 コミット件名は Conventional Commits の `type(scope): 説明` に合わせる。type は `feat`、`fix`、`docs`、`test`、`refactor`、`perf`、`build`、`ci`、`chore`、`style`、`revert` のいずれか。scope は省略できる。破壊的変更にはコロンの直前に `!` を付ける。コロンの後に半角スペースを置き、既存の慣習に合わせて英語で説明を書く。説明は空欄や空白だけにしない。
 
-例は `fix: preserve the mark`、`feat(inspector)!: change the event schema`。PR の `commit-conventions` ジョブは比較先にない全コミットの件名を検査し、マージコミットを除外する。ローカルでは比較先を取得した後、`scripts/commit-conventions.sh origin/main` で現在の HEAD までを検査できる。積み重ねた PR では `origin/main` を直前の比較先に置き換える。
+例は `fix: preserve the mark`、`feat(inspector)!: change the event schema`。PR の `commit-conventions` ジョブは [Cocogitto 7.0.0](https://github.com/cocogitto/cocogitto/releases/tag/7.0.0) で比較先にない全コミットを検査し、マージコミットを除外する。許可する11種類はこの版の既定値と一致する。
+
+ローカルでは公式配布物の `cog` を PATH に置き、リポジトリのルートで次を実行する。積み重ねた PR では `origin/main` を直前の比較先に置き換える。
+
+```sh
+cog --version  # cog 7.0.0
+git fetch origin
+cog check --ignore-merge-commits origin/main..HEAD
+```
+
+コミット時にも検査する場合は、既存の `commit-msg` フックがないことを確認して `cog install-hook commit-msg` を実行する。[cog.toml](../cog.toml) に定義したフックがローカルに入り、`cog verify` が規約外のメッセージを拒否する。導入は任意で、クローン時には有効にならない。
+
+### PR 本文
 
 PR 本文には依存先、変更の目的、採用した案と理由、見送った案、影響範囲、検証結果、残る判断事項を書く。提出前に `unslop` で PR 本文の冗長な表現を削る。
 
