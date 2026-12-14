@@ -1,0 +1,26 @@
+name: Commit conventions
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  commit-conventions:
+    runs-on: ubuntu-latest
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Fetch both histories
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --quiet
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraHeader="Authorization: Basic $auth" fetch --no-tags \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$BASE_SHA" "$HEAD_SHA"
+      - name: Check PR commit subjects
+        run: |
+          git show "$HEAD_SHA:scripts/commit-conventions.sh" > check.sh
+          bash check.sh "$BASE_SHA" "$HEAD_SHA"
