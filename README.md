@@ -54,3 +54,15 @@ kernel must support openat2. Use lowercase SHA-256 hex. Limits are 64 KiB of YAM
 4 MiB of JSONL, 64 MiB per WAV, 512 MiB total WAV and 100,000 main trials.
 Preflight checks file contents, target visibility and UDP binding. It does not
 create a microphone or verify isolation, licensing rights or spoken boundaries.
+
+## Probe the calibration path
+
+Building requires PipeWire development headers, pkg-config and libclang.
+Run `target/debug/naberius bench calibrate --out ./probe` with PipeWire and
+pw-link installed. This starts a private daemon with a dummy driver, a direct
+Audio/Source and a mock receiver. It sends synthetic markers at 48 kHz with a
+256-frame quantum. The receiver adds a 20 ms wait on alternate markers.
+The 20-pair incremental error in `calibration.json` includes scheduling jitter.
+The graph tick corresponding to the consumed frame has yet to be verified.
+Quality remains `unknown` and the command exits with status 4.
+`bench run` and `bench compare` remain unavailable.

@@ -51,7 +51,7 @@ fn invalid_arguments() {
 #[test]
 fn bench_is_gated() {
     let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
-        .args(["bench", "calibrate", "--out", "unused", "--json"])
+        .args(["bench", "compare", "base", "current", "--json"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(4));
@@ -59,4 +59,25 @@ fn bench_is_gated() {
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["schema_version"],
         1
     );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+#[ignore = "requires a PipeWire installation and pw-link"]
+fn isolated_increment_probe() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("calibration");
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .args(["bench", "calibrate", "--json", "--out"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result = &payload["result"];
+    assert_eq!(result["pairs"], 20, "{payload}");
+    assert_eq!(result["quality"], "unknown");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("calibration.json")).unwrap()).unwrap();
+    assert_eq!(result, &saved);
 }

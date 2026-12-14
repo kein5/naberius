@@ -65,7 +65,10 @@ fn main() -> ExitCode {
         Command::Bench(cmd) => cmd.run(),
     };
     let (code, payload) = match result {
-        Ok(result) => (0, json!({"schema_version":1,"result":result})),
+        Ok(result) => (
+            if result["quality"] == "unknown" { 4 } else { 0 },
+            json!({"schema_version":1,"result":result}),
+        ),
         Err((code, error)) => {
             eprintln!("{error}");
             (code, json!({"schema_version":1,"error":error}))
@@ -73,7 +76,7 @@ fn main() -> ExitCode {
     };
     if cli.json {
         println!("{payload}");
-    } else if code == 0 {
+    } else if payload.get("result").is_some() {
         if let Some(files) = payload["result"]["files"].as_object() {
             for (name, body) in files {
                 println!("--- {name} ---\n{}", body.as_str().unwrap());
