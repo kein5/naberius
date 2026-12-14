@@ -120,10 +120,12 @@ impl Window {
             let last = self.events.last_mut().unwrap();
             // Account for the row displaced by the gap itself.
             self.omitted += 1;
-            last.kind = Kind::Gap;
-            last.source = Source::Control;
-            last.op = Op::Overflow;
-            last.lost = Some(self.omitted);
+            *last = Record {
+                seq: last.seq,
+                epoch: last.epoch,
+                lost: Some(self.omitted),
+                ..Record::new(last.t_ns, Kind::Gap, Op::Overflow, 0)
+            };
             self.end = last.t_ns;
         }
         for row in &mut self.events {
@@ -249,6 +251,22 @@ mod tests {
             to: Some(2),
             ..Record::new(t, Kind::Link, op, 3)
         }
+    }
+
+    #[test]
+    fn tail_gap_has_no_displaced_link_fields() {
+        let mut r = Recorder::new(0, 30, 10);
+        r.mark(1).unwrap();
+        for _ in 0..LIMIT {
+            r.push(link(2, Op::Add));
+        }
+        let w = r.take(12, false).pop().unwrap();
+        let last = w.events.last().unwrap();
+        assert_eq!(last.kind, Kind::Gap);
+        assert_eq!((last.object_id, last.from, last.to), (0, None, None));
+        assert_eq!((last.seq, last.t_ns, last.lost), (LIMIT as u64, 1, Some(2)));
+        assert_eq!(last.source, Source::Control);
+        assert_eq!(last.op, Op::Overflow);
     }
 
     #[test]
