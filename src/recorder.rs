@@ -80,6 +80,13 @@ impl Record {
     }
 }
 
+// A gap represents the events already lost, not one additional observation.
+fn loss_count<'a>(rows: impl IntoIterator<Item = &'a Record>) -> Option<u64> {
+    rows.into_iter().try_fold(0u64, |count, r| {
+        count.checked_add(if r.kind == Kind::Gap { r.lost? } else { 1 })
+    })
+}
+
 pub struct Window {
     pub id: u64,
     pub mark: i64,
@@ -97,36 +104,32 @@ impl Window {
             && (own_mark(&event) || self.events.last().is_some_and(own_mark))
         {
             let count = self.events.len() + 2 - LIMIT;
-            let lost = self.events[..count]
-                .iter()
-                .map(|r| r.lost.unwrap_or(1))
-                .sum();
+            let lost = loss_count(&self.events[..count]);
             self.events.drain(..count - 1);
             self.start = self.events[1].t_ns;
             let mut gap = Record::new(self.start, Kind::Gap, Op::Overflow, 0);
             gap.seq = self.events[0].seq;
-            gap.lost = Some(lost);
+            gap.lost = lost;
             self.events[0] = gap;
         }
         if self.events.len() < LIMIT {
             self.events.push(event);
         } else {
-            self.omitted += 1;
+            let last = self.events.last_mut().unwrap();
+            // Only the first overflow displaces a stored row.
+            self.omitted += if self.omitted == 0 { 2 } else { 1 };
+            *last = Record {
+                seq: last.seq,
+                epoch: last.epoch,
+                lost: loss_count([&*last, &event]),
+                ..Record::new(last.t_ns, Kind::Gap, Op::Overflow, 0)
+            };
         }
     }
     fn finish(mut self, now: i64) -> Self {
         self.end = self.end.min(now);
         if self.omitted > 0 {
-            let last = self.events.last_mut().unwrap();
-            // Account for the row displaced by the gap itself.
-            self.omitted += 1;
-            *last = Record {
-                seq: last.seq,
-                epoch: last.epoch,
-                lost: Some(self.omitted),
-                ..Record::new(last.t_ns, Kind::Gap, Op::Overflow, 0)
-            };
-            self.end = last.t_ns;
+            self.end = self.events.last().unwrap().t_ns;
         }
         for row in &mut self.events {
             row.t_ns -= self.mark;
@@ -194,7 +197,7 @@ impl Recorder {
             self.baseline.clear();
             let mut gap = Record::new(old.t_ns, Kind::Gap, Op::Overflow, 0);
             gap.seq = old.seq;
-            gap.lost = Some(self.overflow.and_then(|g| g.lost).unwrap_or(0) + 1);
+            gap.lost = loss_count(self.overflow.iter().chain([&old]));
             self.overflow = Some(gap);
             self.start = old.t_ns;
         }
@@ -250,6 +253,31 @@ mod tests {
             from: Some(1),
             to: Some(2),
             ..Record::new(t, Kind::Link, op, 3)
+        }
+    }
+
+    #[test]
+    fn nested_gaps_keep_unknown_counts_and_sum_known_losses() {
+        for lost in [None, Some(7), Some(u64::MAX)] {
+            let mut r = Recorder::new(0, 30, 10);
+            let mut gap = Record::new(0, Kind::Gap, Op::Lost, 0);
+            gap.lost = lost;
+            r.push(gap);
+            for _ in 0..=LIMIT {
+                r.push(link(0, Op::Add));
+            }
+            r.mark(1).unwrap();
+            gap.t_ns = 2;
+            r.push(link(2, Op::Add));
+            r.push(gap);
+            r.push(link(3, Op::Remove));
+            let w = r.take(12, false).pop().unwrap();
+            // The ring and prefix together dropped the first gap and four links.
+            assert_eq!(w.events[0].lost, lost.and_then(|n| n.checked_add(4)));
+            assert_eq!(
+                w.events.last().unwrap().lost,
+                lost.and_then(|n| n.checked_add(2))
+            );
         }
     }
 
