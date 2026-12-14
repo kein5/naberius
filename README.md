@@ -1,26 +1,26 @@
-# Naberius（ナベリウス）— 音声経路の診断と字幕の性能試験
+# Naberius（ナベリウス）— Audio Path Diagnostics and Caption Latency Benchmarking
 
-通話中に「今、声が切れた」と言われた。アプリを更新してから、ときどき字幕が遅い。
-Naberius は、ふだん使っている配布版アプリをそのままに、手元の PC でこの二つを調べるための Rust 製 CLI です。
+Someone tells you mid-call, "Your voice just cut out." Since the last app update, the captions sometimes lag.
+Naberius is a Rust CLI that investigates both of these on your own PC, using the shipped apps you already use, exactly as they are.
 
-**現在は設計段階です。** 最初の対象は Linux / PipeWire と ASTAROT です。コマンド `naberius` はまだ実行できません。
+**Naberius is currently in the design phase.** The first targets are Linux / PipeWire and ASTAROT. The `naberius` command cannot be run yet.
 
-## 音が切れたときに何が変わったか調べる
+## Find out what changed when the audio cut out
 
-Inspector で調査を始め、音切れに気づいたら印を付けます。印の前30秒と後10秒について、マイクの切り替え、接続の解除や復旧、PC の負荷を時系列で確認できます。
-例えば、既定の入力が変わった直後に接続が途切れていれば、次は入力を固定して同じ操作を試せます。相手に聞こえた無音の長さまでは分かりません。
+Start an investigation with the Inspector, and mark the moment you notice a dropout. For the 30 seconds before and 10 seconds after the mark, you can review, in chronological order, microphone switches, disconnections and recoveries, and PC load.
+For example, if the connection dropped right after the default input changed, you can pin the input and try the same steps again. What Naberius cannot tell you is how long the silence lasted for the other party.
 
-会話は録音しません。印を付けずに終了すれば履歴は消えます。開発者に相談するときは、機器名などを伏せたレポートを確認してから、自分で共有できます。
+Conversations are not recorded. If you end the session without marking anything, the history is discarded. When you want to ask a developer for help, you can review a report with device names and similar details redacted first, and then share it yourself.
 
-## 更新前と更新後で字幕の届き方を比べる
+## Compare how captions arrive before and after an update
 
-Bench では、試験用の仮想マイクをアプリで選び、同じ音源を一文ずつ流します。PC 内の受信器に最初の字幕が届くまでの時間と、全試行のうち何回届いたかを比べます。
-文の完成を判別できる場合は、完成までの時間も別に示します。ゲーム画面に表示されるまでの時間は測りません。
+With Bench, you select a test virtual microphone in the app and play the same audio source one sentence at a time. Naberius compares how long it takes for the first caption to reach a receiver inside the PC, and in how many of the trials a caption arrived at all.
+When sentence completion can be detected, the time to completion is also reported separately. It does not measure the time until the captions appear on the game screen.
 
-## 設計資料
+## Design documents
 
-- [開発提案書](docs/naberius-proposal.md)で、利用例と試作の評価方法を紹介しています。
-- [初版の具体設計書](docs/design.md)に、操作手順、測定方法、保存項目と未決事項をまとめています。
-- [仕様書草案](docs/naberius-spec-draft.md)には、将来のルーティング機能を含む構想を残しています。
+- The [development proposal](docs/naberius-proposal.md) introduces use cases and how the prototype will be evaluated.
+- The [detailed design for the first version](docs/design.md) covers operating procedures, measurement methods, stored items, and open questions.
+- The [draft specification](docs/naberius-spec-draft.md) keeps the broader concept, including the routing features envisioned for the future.
 
 [MIT License](LICENSE)
