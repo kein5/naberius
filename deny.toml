@@ -14,6 +14,8 @@ ignore = [
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
 confidence-threshold = 0.93
+# The YAML decoder uses encoding_rs under (Apache-2.0 OR MIT) AND BSD-3-Clause.
+exceptions = [{ crate = "encoding_rs@=0.8.44", allow = ["BSD-3-Clause"] }]
 
 [bans]
 multiple-versions = "deny"

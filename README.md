@@ -44,3 +44,13 @@ Events reflect changes in the visible upstream path. A node leaving that path ma
 Loss of the subscription, target or notification queue ends the session. Start a new session to resume.
 Driver statistics and ownership of remnants are currently unknown.
 Run `bash tests/pipewire.sh` after building to exercise a switch between virtual inputs on a separate PipeWire server. This test needs Bash, pw-cli, pw-link, awk and unzip.
+
+## Check a Bench scenario
+
+Run `target/debug/naberius bench preflight scenario.yaml --target serial:49` with the
+[proposal's YAML](docs/naberius-proposal.md) and your own licensed fixtures.
+Both manifest and WAV paths are relative to the scenario directory. The Linux
+kernel must support openat2. Use lowercase SHA-256 hex. Limits are 64 KiB of YAML,
+4 MiB of JSONL, 64 MiB per WAV, 512 MiB total WAV and 100,000 main trials.
+Preflight checks file contents, target visibility and UDP binding. It does not
+create a microphone or verify isolation, licensing rights or spoken boundaries.
