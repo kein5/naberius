@@ -1,46 +1,101 @@
-# Naberius（ナベリウス）— Audio Path Diagnostics and Caption Latency Benchmarking
+<p align="center">
+  <img src="docs/brand/social-preview.png" width="100%" alt="Naberius（ナベリウス）. An example timeline shows a microphone change, a marked dropout and recovery. The caption benchmark is planned.">
+</p>
 
-Someone tells you mid-call, "Your voice just cut out." Since the last app update, the captions sometimes lag.
-Naberius is a Rust CLI that investigates both of these on your own PC, using the shipped apps you already use, exactly as they are.
+<p align="center">
+  <a href="#try-inspector-on-linux"><strong>Try Inspector</strong></a> &nbsp;·&nbsp;
+  <a href="#read-the-timeline">Read the timeline</a> &nbsp;·&nbsp;
+  <a href="#caption-benchmarks">Caption benchmarks</a> &nbsp;·&nbsp;
+  <a href="#design-documents">Design documents</a> &nbsp;·&nbsp;
+  <a href="LICENSE">MIT License</a>
+</p>
 
-**Early implementation.** Run `cargo test` or `cargo run -- --help` on Linux. The CLI accepts the planned commands. Unavailable operations exit with status 4. The workflows below describe the intended first release.
+# Naberius（ナベリウス）
 
-## Find out what changed when the audio cut out
+"Your voice just cut out." Mark the moment in Naberius and check what changed on your PC. This Rust CLI follows the audio path through PipeWire without modifying your apps or recording the conversation.
 
-Start an investigation with the Inspector, and mark the moment you notice a dropout. For the 30 seconds before and 10 seconds after the mark, you can review, in chronological order, microphone switches, disconnections and recoveries, and PC load.
-For example, if the connection dropped right after the default input changed, you can pin the input and try the same steps again. What Naberius cannot tell you is how long the silence lasted for the other party.
-
-Conversations are not recorded. If you end the session without marking anything, the history is discarded. When you want to ask a developer for help, you can review a report with device names and similar details redacted first, and then share it yourself.
-
-## Compare how captions arrive before and after an update
-
-With Bench, you select a test virtual microphone in the app and play the same audio source one sentence at a time. Naberius compares how long it takes for the first caption to reach a receiver inside the PC, and in how many of the trials a caption arrived at all.
-When sentence completion can be detected, the time to completion is also reported separately. It does not measure the time until the captions appear on the game screen.
-
-## Design documents
-
-- The [development proposal](docs/naberius-proposal.md) introduces use cases and how the prototype will be evaluated.
-- The [detailed design for the first version](docs/design.md) covers operating procedures, measurement methods, stored items, and open questions.
-- The [draft specification](docs/naberius-spec-draft.md) keeps the broader concept, including the routing features envisioned for the future.
-
-[MIT License](LICENSE)
+> [!NOTE]
+> **Early implementation.** You can try Inspector on Linux today. The banner illustrates the design. Bench accepts commands, but caption measurements are still planned. Unavailable operations exit with status `4`.
 
 ## Try Inspector on Linux
 
-Install the PipeWire command-line utilities and run `cargo build`. Use a fresh output directory.
+Install the PipeWire command-line utilities. From the repository root, build Naberius and list the nodes PipeWire can see.
 
 ```sh
+cargo build
 target/debug/naberius doctor
+```
+
+**1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory.
+
+```sh
 target/debug/naberius diagnose --target serial:49 --out ./cuts
-# In another terminal, while monitoring
+```
+
+**2. Mark a dropout.** Leave the first terminal running. When you notice a cut, run this in a second terminal from the same directory.
+
+```sh
 target/debug/naberius mark --event dropout
-# After "Saved mark 1", stop monitoring with Ctrl+C
+```
+
+**3. Review the report.** Wait for `Saved mark 1` in the first terminal, then press <kbd>Ctrl</kbd>+<kbd>C</kbd> there. Preview the redacted report before deciding what to share.
+
+```sh
 target/debug/naberius report ./cuts/1 --preview
+```
+
+To share it with a developer, export the same redacted files to a new ZIP archive and send it yourself.
+
+```sh
 target/debug/naberius report ./cuts/1 --redact --out diagnostic.zip
 ```
 
-Replace 49 with the current node serial from doctor. Monitoring uses `pw-dump -m`.
-Events reflect changes in the visible upstream path. A node leaving that path may still exist.
-Loss of the subscription, target or notification queue ends the session. Start a new session to resume.
-Driver statistics and ownership of remnants are currently unknown.
-Run `bash tests/pipewire.sh` after building to exercise a switch between virtual inputs on a separate PipeWire server. This test needs Bash, pw-cli, pw-link, awk and unzip.
+<details>
+<summary><strong>CLI help, tests and a simulated microphone switch</strong></summary>
+
+```sh
+cargo run -- --help
+cargo test
+```
+
+After `cargo build`, you can also test a switch between two virtual inputs on a separate PipeWire server. The script needs Bash, `pipewire`, `pw-cli`, `pw-link`, `pw-dump`, `awk` and `unzip`.
+
+```sh
+bash tests/pipewire.sh
+```
+
+</details>
+
+## Read the timeline
+
+Inspector saves a window around each mark. If you stop without marking a dropout, it discards the history.
+
+| Up to 30 seconds before | At the mark | Up to 10 seconds after |
+| :--- | :---: | :--- |
+| Check for a microphone switch or a spike in PC load. | `0 ms` | Look for a lost connection or a recovery. |
+
+These are the default settings. If the default input changed just before a connection dropped, try pinning the input in your app and repeating the call. The timeline can't tell you how long the other person heard silence.
+
+Inspector uses `pw-dump -m -N` to follow the visible path upstream from your target. A node can leave that path and still exist in PipeWire. Driver statistics and ownership of any remaining objects are unknown.
+
+If Inspector loses the PipeWire subscription or the target, or if the notification queue overflows, monitoring stops. Start a new session to resume.
+
+## Caption benchmarks
+
+**Planned for Bench.** To check whether an update slowed captions down, you'll select a virtual test microphone in the app and play the same recording one sentence at a time before and after the update.
+
+| Measurement | What Bench will compare |
+| :--- | :--- |
+| First caption | How long the first caption takes to reach a receiver on your PC |
+| Delivery | How many trials produce a caption at all |
+| Sentence completion | How long the full sentence takes to arrive, when Bench can detect its end |
+
+Timing ends at the local receiver. The game may display the caption later.
+
+## Design documents
+
+| Document | What you'll find |
+| :--- | :--- |
+| [Development proposal](docs/naberius-proposal.md) | Use cases and plans for evaluating the prototype |
+| [First release design](docs/design.md) | Procedures, measurements, stored data and open questions |
+| [Draft specification](docs/naberius-spec-draft.md) | The broader design, including ideas for future audio routing |
