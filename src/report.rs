@@ -1,0 +1,182 @@
+use crate::recorder::{Kind, Op, Record};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, BufRead, BufReader, Write},
+    path::Path,
+};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stop {
+    Complete,
+    Interrupted,
+    Disconnected,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Manifest {
+    pub schema_version: u8,
+    pub mark_id: u64,
+    pub requested_ns: [i64; 2],
+    pub actual_ns: [i64; 2],
+    pub stats_available: bool,
+    pub gaps: u64,
+    pub stop: Stop,
+}
+
+fn alias(map: &mut BTreeMap<(u64, u64), usize>, epoch: u64, id: Option<u64>) -> String {
+    let Some(id) = id else { return String::new() };
+    let next = map.len() + 1;
+    format!("A{}", map.entry((epoch, id)).or_insert(next))
+}
+
+fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
+    let m: Manifest = serde_json::from_reader(fs::File::open(dir.join("manifest.json"))?)?;
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid diagnostic window");
+    let [lo, hi] = m.actual_ns;
+    if m.schema_version != 1
+        || !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1])
+    {
+        return Err(invalid());
+    }
+    // Only explicit typed fields cross the publication boundary.
+    let manifest = json!({"schema_version":1,"requested_ns":m.requested_ns,"actual_ns":m.actual_ns,
+        "stats_available":m.stats_available,"gaps":m.gaps,"stop":m.stop});
+    let mut aliases = BTreeMap::new();
+    let mut timeline = String::from("t_ms,kind,object,from,to,op,lost\n");
+    let mut removed = 0;
+    let mut added = 0;
+    let mut marks = 0;
+    let mut last = None;
+    let rows = BufReader::new(fs::File::open(dir.join("events.jsonl"))?);
+    for (index, line) in rows.lines().enumerate() {
+        let r: Record = serde_json::from_str(&line?)?;
+        let key = (r.t_ns, r.seq);
+        if index >= 65536 || !(lo..=hi).contains(&r.t_ns) || last.is_some_and(|p| p >= key) {
+            return Err(invalid());
+        }
+        last = Some(key);
+        match (r.kind, r.op) {
+            (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
+            (Kind::Link, Op::Remove) => removed += 1,
+            (Kind::Link, Op::Add) => added += 1,
+            _ => (),
+        }
+        let mut name = |id| alias(&mut aliases, r.epoch, id);
+        timeline.push_str(&format!(
+            "{:.6},{},{},{},{},{},{}\n",
+            r.t_ns as f64 / 1e6,
+            json!(r.kind).as_str().unwrap(),
+            name(Some(r.object_id)),
+            name(r.from),
+            name(r.to),
+            json!(r.op).as_str().unwrap(),
+            r.lost.map(|n| n.to_string()).unwrap_or_default()
+        ));
+    }
+    if marks != 1 {
+        return Err(invalid());
+    }
+    let report = format!(
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.\n\n## Possible cause\nAn input change can interrupt a connection.\n\n## Next check\nCompare link endpoints with default input changes in timeline.csv. Repeat with a fixed input.\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        m.gaps
+    );
+    Ok(BTreeMap::from([
+        ("manifest.json", manifest.to_string()),
+        ("timeline.csv", timeline),
+        ("report.md", report),
+    ]))
+}
+
+pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
+    let files = files(dir)?;
+    let Some(out) = out else {
+        return Ok(
+            json!({"files":files,"excluded":["names","paths","persistent identifiers","absolute timestamps","text","audio","raw properties"]}),
+        );
+    };
+    let mut temp = tempfile::NamedTempFile::new_in(out.parent().unwrap_or(Path::new(".")))?;
+    let mut zip = ZipWriter::new(&mut temp);
+    let mut entries = vec![];
+    for (name, body) in files {
+        zip.start_file(
+            name,
+            SimpleFileOptions::default().last_modified_time(zip::DateTime::default()),
+        )?;
+        zip.write_all(body.as_bytes())?;
+        entries.push(json!({"name":name,"bytes":body.len()}));
+    }
+    zip.finish()?;
+    temp.persist_noclobber(out)?;
+    Ok(json!({"entries":entries}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    #[test]
+    fn preview_matches_zip_and_only_exports_whitelisted_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("manifest.json");
+        let mut m = json!({"schema_version":1,"mark_id":993811,"requested_ns":[-1000000000,0],
+            "actual_ns":[-800000000,0],"stats_available":false,"gaps":0,"stop":"complete",
+            "name":"Jane Doe","path":"/home/Jane","subtitle":"SECRET","token":"TOKEN"});
+        fs::write(&path, m.to_string()).unwrap();
+        fs::write(root.join("extra.txt"), "SECRET").unwrap();
+        let mut rows = String::new();
+        for (i, (t, kind, op)) in [
+            (-800000000, Kind::Link, Op::Remove),
+            (0, Kind::Link, Op::Add),
+            (0, Kind::Mark, Op::Dropout),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut r = Record::new(t, kind, op, 993811 + i as u64 - 2);
+            r.seq = i as u64;
+            if kind == Kind::Link {
+                r.from = Some(987654);
+                r.to = Some(987655);
+            }
+            rows.push_str(&format!("{}\n", json!(r)));
+        }
+        fs::write(root.join("events.jsonl"), &rows).unwrap();
+        let preview = run(root, None).unwrap();
+        let out = root.join("report.zip");
+        run(root, Some(&out)).unwrap();
+        assert!(run(root, Some(&out)).is_err());
+        let mut zip = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
+        assert_eq!(zip.len(), 3);
+        for i in 0..3 {
+            let mut file = zip.by_index(i).unwrap();
+            let mut body = String::new();
+            file.read_to_string(&mut body).unwrap();
+            assert_eq!(preview["files"][file.name().unwrap().as_ref()], body);
+            for secret in ["Jane", "/home", "SECRET", "TOKEN", "993811", "987654"] {
+                assert!(!body.contains(secret));
+            }
+            if file.name().unwrap().as_ref() == "timeline.csv" {
+                assert!(body.contains("-800.000000,link,A1,A2,A3,remove"));
+                assert!(body.contains("0.000000,link,A4,A2,A3,add"));
+            }
+        }
+        fs::write(
+            root.join("events.jsonl"),
+            rows.replace("\"remove\"", "\"SECRET\""),
+        )
+        .unwrap();
+        assert!(run(root, None).is_err());
+        fs::write(root.join("events.jsonl"), rows).unwrap();
+        for bad in [json!(2), json!("1")] {
+            m["schema_version"] = bad;
+            fs::write(&path, m.to_string()).unwrap();
+            assert!(run(root, None).is_err());
+        }
+    }
+}
