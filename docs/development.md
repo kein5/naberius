@@ -48,4 +48,4 @@ PR 本文には依存先、変更の目的、採用した案と理由、見送�
 
 ## スキルの出典
 
-[backnotprop/pstack](https://github.com/backnotprop/pstack/tree/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills) の選定した12スキルを `.agents/skills/` と `.claude/skills/` に同じ内容で収録している。更新時は両方を照合し、出典と[ライセンス](pstack-LICENSE)も確認する。
+[backnotprop/pstack](https://github.com/backnotprop/pstack/tree/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills) から選んだ12スキルの本体は [skills/](../skills/) に置く。`.agents/skills` と `.claude/skills` はどちらも `../skills` を指す相対シンボリックリンク。更新時は本体を編集し、両方のリンクから読めることを確認する。出典と[ライセンス](pstack-LICENSE)も確認する。
