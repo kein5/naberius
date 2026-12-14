@@ -48,6 +48,23 @@ pub(crate) enum Inspector {
 }
 impl Inspector {
     pub fn run(self) -> crate::Outcome {
-        crate::unavailable()
+        match self {
+            Self::Report { dir, out, .. } => {
+                crate::report::run(&dir, out.as_deref()).map_err(|e| (1, e.to_string()))
+            }
+            #[cfg(target_os = "linux")]
+            Self::Doctor { target } => crate::monitor::doctor(target.as_deref()),
+            #[cfg(target_os = "linux")]
+            Self::Diagnose {
+                target,
+                before,
+                after,
+                out,
+            } => crate::monitor::diagnose(target, before, after, out),
+            #[cfg(target_os = "linux")]
+            Self::Mark { session, .. } => crate::monitor::mark(session),
+            #[cfg(not(target_os = "linux"))]
+            _ => crate::unavailable(),
+        }
     }
 }

@@ -1,0 +1,85 @@
+#![cfg(target_os = "linux")]
+
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::PermissionsExt,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+#[test]
+fn replaced_target_ends_marked_window_with_a_gap() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    // Feed pw-dump batches through stdin and keep the subscription open.
+    let dump = dir.join("pw-dump");
+    fs::write(&dump, "#!/bin/sh\nexec /bin/cat\n").unwrap();
+    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_naberius"));
+        cmd.current_dir(dir)
+            .env("XDG_RUNTIME_DIR", dir)
+            .env("PATH", dir);
+        cmd
+    };
+    let mut monitor = cli()
+        .args(["diagnose", "--target", "app", "--out", "cuts"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = monitor.stdin.take().unwrap();
+    let batch = |serial: u64| {
+        json!([{
+            "id": 8, "type": "PipeWire:Interface:Node",
+            "info": {"props": {"node.name": "app", "object.serial": serial}}
+        }])
+    };
+    writeln!(input, "{}", batch(41)).unwrap();
+    let mut ready = String::new();
+    BufReader::new(monitor.stderr.as_mut().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert!(ready.starts_with("Ready,"), "{ready}");
+    assert!(
+        cli()
+            .args(["mark", "--event", "dropout"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    writeln!(input, "{}", batch(42)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while monitor.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            drop(input);
+            monitor.wait().unwrap();
+            panic!("continued monitoring a different serial");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(monitor.wait().unwrap().code(), Some(1));
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("cuts/1/manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["stop"], "disconnected");
+    assert_eq!(manifest["gaps"], 1);
+    let rows = fs::read_to_string(dir.join("cuts/1/events.jsonl")).unwrap();
+    let events: Vec<Value> = rows
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert!(
+        events
+            .iter()
+            .any(|r| r["kind"] == "gap" && r["op"] == "lost")
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|r| r["kind"] == "node" && r["op"] == "add")
+    );
+}

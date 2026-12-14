@@ -1,6 +1,11 @@
 mod bench;
+#[cfg(target_os = "linux")]
+mod graph;
 mod inspector;
+#[cfg(target_os = "linux")]
+mod monitor;
 pub mod recorder;
+mod report;
 
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
@@ -69,7 +74,14 @@ fn main() -> ExitCode {
     if cli.json {
         println!("{payload}");
     } else if code == 0 {
-        println!("{:#}", payload["result"]);
+        if let Some(files) = payload["result"]["files"].as_object() {
+            for (name, body) in files {
+                println!("--- {name} ---\n{}", body.as_str().unwrap());
+            }
+            println!("Excluded {}", payload["result"]["excluded"]);
+        } else {
+            println!("{:#}", payload["result"]);
+        }
     }
     code.into()
 }
