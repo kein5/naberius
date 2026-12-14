@@ -41,6 +41,17 @@ pub enum Source {
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Active,
+    Idle,
+    Error,
+    Suspended,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Record {
     pub seq: u64,
     pub t_ns: i64,
@@ -54,6 +65,10 @@ pub struct Record {
     pub to: Option<u64>,
     pub trial_id: Option<u64>,
     pub lost: Option<u64>,
+    pub state: Option<State>,
+    pub interval_ns: Option<i64>,
+    pub cpu_permille: Option<u16>,
+    pub memory_bytes: Option<u64>,
 }
 impl Record {
     pub fn new(t_ns: i64, kind: Kind, op: Op, object_id: u64) -> Self {
@@ -76,6 +91,10 @@ impl Record {
             to: None,
             trial_id: None,
             lost: None,
+            state: None,
+            interval_ns: None,
+            cpu_permille: None,
+            memory_bytes: None,
         }
     }
 }

@@ -24,3 +24,23 @@ When sentence completion can be detected, the time to completion is also reporte
 - The [draft specification](docs/naberius-spec-draft.md) keeps the broader concept, including the routing features envisioned for the future.
 
 [MIT License](LICENSE)
+
+## Try Inspector on Linux
+
+Install the PipeWire command-line utilities and run `cargo build`. Use a fresh output directory.
+
+```sh
+target/debug/naberius doctor
+target/debug/naberius diagnose --target serial:49 --out ./cuts
+# In another terminal, while monitoring
+target/debug/naberius mark --event dropout
+# After "Saved mark 1", stop monitoring with Ctrl+C
+target/debug/naberius report ./cuts/1 --preview
+target/debug/naberius report ./cuts/1 --redact --out diagnostic.zip
+```
+
+Replace 49 with the current node serial from doctor. Monitoring uses `pw-dump -m`.
+Events reflect changes in the visible upstream path. A node leaving that path may still exist.
+Loss of the subscription, target or notification queue ends the session. Start a new session to resume.
+Driver statistics and ownership of remnants are currently unknown.
+Run `bash tests/pipewire.sh` after building to exercise a switch between virtual inputs on a separate PipeWire server. This test needs Bash, pw-cli, pw-link, awk and unzip.

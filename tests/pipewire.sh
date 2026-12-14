@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Run after cargo build. The isolated daemon has no session manager or hardware nodes.
+set -eu
+export XDG_RUNTIME_DIR=$(mktemp -d)
+export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PIPEWIRE_REMOTE=pipewire-0
+pipewire >"$XDG_RUNTIME_DIR/log" 2>&1 &
+server=$!
+cleanup() { kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf -- "$XDG_RUNTIME_DIR"; }
+trap cleanup EXIT
+sleep .3
+node(){ pw-cli create-node adapter "{ factory.name=support.null-audio-sink node.name=$1 media.class=$2 object.linger=true audio.position=[ MONO ] adapter.auto-port-config={ mode=dsp monitor=true position=preserve } }"; }
+node mic Audio/Source/Virtual
+node app Audio/Sink
+sleep .2
+node second Audio/Source/Virtual
+bin=${CARGO_TARGET_DIR:-target}/debug/naberius
+out="$XDG_RUNTIME_DIR/cuts"
+pw-link mic:capture_MONO app:playback_MONO
+"$bin" doctor --target app --json
+"$bin" diagnose --target app --after 1s --out "$out" &
+pid=$!
+for i in {1..100};do test -d "$out" && break; sleep .05;done
+test -d "$out"
+pw-link -d mic:capture_MONO app:playback_MONO
+sleep .1
+"$bin" mark --event dropout
+pw-link second:capture_MONO app:playback_MONO
+sleep 1.25
+kill -INT "$pid"
+wait "$pid" || test "$?" = 130
+"$bin" report "$out/1" --redact --out "$out/test.zip"
+unzip -p "$out/test.zip" timeline.csv | awk -F, '
+  $2=="link" && $6=="remove" && $1<0 { src=$4; dst=$5 }
+  $2=="mark" && $1==0 { marked=1 }
+  $2=="link" && $6=="add" && $1>0 && $5==dst && $4!=src { switched=1 }
+  END { exit !(marked && switched) }'
+test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
+"$bin" diagnose --target app --out "$out/empty" &
+pid=$!
+for i in {1..100};do test -d "$out/empty" && break; sleep .05;done
+test -d "$out/empty"
+kill -INT "$pid"
+wait "$pid" || test "$?" = 130
+test -z "$(ls -A "$out/empty")"

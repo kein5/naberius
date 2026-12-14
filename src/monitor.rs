@@ -1,0 +1,312 @@
+use crate::{
+    graph::Graph,
+    recorder::{Kind, Op, Record, Recorder, Window},
+    report::{Manifest, Stop},
+};
+use rustix::{net::sockopt::socket_peercred, process::getuid};
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{self, BufReader, BufWriter, Read, Write},
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+fn failed(e: impl std::fmt::Display) -> (u8, String) {
+    (1, e.to_string())
+}
+fn precondition(e: impl std::fmt::Display) -> (u8, String) {
+    (4, e.to_string())
+}
+const SECOND: i64 = 1_000_000_000;
+
+pub fn doctor(target: Option<&str>) -> crate::Outcome {
+    let output = Command::new("pw-dump").arg("-N").output().map_err(failed)?;
+    if !output.status.success() {
+        return Err(precondition("PipeWire unavailable"));
+    }
+    let mut graph = Graph::default();
+    graph.update(serde_json::from_slice(&output.stdout).map_err(failed)?);
+    let result = graph.doctor(target);
+    if target.is_some() && graph.targets(target).len() != 1 {
+        return Err(precondition(result));
+    }
+    Ok(result)
+}
+
+fn directory() -> io::Result<PathBuf> {
+    let path = PathBuf::from(
+        env::var_os("XDG_RUNTIME_DIR")
+            .ok_or_else(|| io::Error::other("missing XDG_RUNTIME_DIR"))?,
+    )
+    .join("naberius");
+    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&path)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(e);
+    }
+    let meta = path.symlink_metadata()?;
+    if !meta.is_dir() || meta.uid() != getuid().as_raw() || meta.mode() & 0o777 != 0o700 {
+        return Err(io::Error::other("unsafe session directory"));
+    }
+    Ok(path)
+}
+const REQUEST: &[u8] = b"1 dropout\n";
+pub fn mark(session: Option<String>) -> crate::Outcome {
+    let dir = directory().map_err(failed)?;
+    let paths: Vec<_> = fs::read_dir(dir)
+        .map_err(failed)?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|s| s == "sock")
+                && session
+                    .as_ref()
+                    .is_none_or(|s| p.file_stem() == Some(s.as_ref()))
+        })
+        .collect();
+    let [path] = paths.as_slice() else {
+        return Err(precondition("select one running session with --session"));
+    };
+    let mut stream = UnixStream::connect(path).map_err(precondition)?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .map_err(failed)?;
+    stream.write_all(REQUEST).map_err(failed)?;
+    stream.shutdown(std::net::Shutdown::Write).map_err(failed)?;
+    let reply: Value = serde_json::from_reader(stream.take(1024)).map_err(failed)?;
+    if let Some(error) = reply["error"].as_str() {
+        return Err(precondition(error));
+    }
+    Ok(reply)
+}
+struct Session(PathBuf);
+impl Drop for Session {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+struct Monitor(Child);
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn save(out: &Path, w: Window, requested: [i64; 2], stop: Stop) -> io::Result<()> {
+    let temp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(out)?;
+    let manifest = Manifest {
+        schema_version: 1,
+        mark_id: w.id,
+        requested_ns: requested,
+        actual_ns: [w.start, w.end],
+        stats_available: false,
+        gaps: w.events.iter().filter(|r| r.kind == Kind::Gap).count() as u64,
+        stop,
+    };
+    fs::write(
+        temp.path().join("manifest.json"),
+        serde_json::to_vec(&manifest)?,
+    )?;
+    let mut writer = BufWriter::new(fs::File::create_new(temp.path().join("events.jsonl"))?);
+    for event in w.events {
+        serde_json::to_writer(&mut writer, &event)?;
+        writeln!(writer)?;
+    }
+    writer.flush()?;
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        temp.path(),
+        rustix::fs::CWD,
+        out.join(w.id.to_string()),
+        rustix::fs::RenameFlags::NOREPLACE,
+    )?;
+    Ok(())
+}
+
+fn load() -> Option<(u64, u64, u64)> {
+    let stat = fs::read_to_string("/proc/stat").ok()?;
+    let cpu: Vec<u64> = stat
+        .lines()
+        .next()?
+        .split_whitespace()
+        .skip(1)
+        .take(8)
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let mem = fs::read_to_string("/proc/meminfo").ok()?;
+    let kb = |key: &str| {
+        mem.lines()
+            .find(|s| s.starts_with(key))?
+            .split_whitespace()
+            .nth(1)?
+            .parse::<u64>()
+            .ok()
+    };
+    Some((
+        cpu.iter().sum(),
+        cpu.get(3)? + cpu.get(4)?,
+        (kb("MemTotal:")? - kb("MemAvailable:")?) * 1024,
+    ))
+}
+
+pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::Outcome {
+    let requested = [-i64::from(before) * SECOND, i64::from(after) * SECOND];
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let signal = interrupted.clone();
+    ctrlc::set_handler(move || signal.store(true, Relaxed)).map_err(failed)?;
+    let mut child = Monitor(
+        Command::new("pw-dump")
+            .args(["-m", "-N"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(failed)?,
+    );
+    let reader = BufReader::new(child.0.stdout.take().unwrap());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let lost = Arc::new(AtomicU64::new(0));
+    let count = lost.clone();
+    thread::spawn(move || {
+        for batch in serde_json::Deserializer::from_reader(reader).into_iter::<Vec<Value>>() {
+            let Ok(items) = batch else { break };
+            match tx.try_send(items) {
+                Ok(()) => (),
+                Err(mpsc::TrySendError::Full(_)) => {
+                    count.fetch_add(1, Relaxed);
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let mut graph = Graph::default();
+    graph.update(
+        rx.recv_timeout(Duration::from_secs(5))
+            .map_err(precondition)?,
+    );
+    let candidates = graph.targets(Some(&target));
+    let [(id, _)] = candidates.as_slice() else {
+        return Err(precondition(graph.doctor(Some(&target))));
+    };
+    let identity = graph.identity(*id);
+    let mut recorder = Recorder::new(0, -requested[0], requested[1]);
+    let origin = Instant::now();
+    let now = || origin.elapsed().as_nanos() as i64;
+    for event in graph.changes(*id, 0, true) {
+        recorder.push(event);
+    }
+    let session = std::process::id();
+    let path = directory().map_err(failed)?.join(format!("{session}.sock"));
+    let listener = UnixListener::bind(&path).map_err(failed)?;
+    let socket = Session(path);
+    fs::set_permissions(&socket.0, fs::Permissions::from_mode(0o600)).map_err(failed)?;
+    listener.set_nonblocking(true).map_err(failed)?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&out)
+        .map_err(failed)?;
+    eprintln!("Ready, session {session}");
+    let mut saved = vec![];
+    let mut previous = load();
+    let mut sampled = now();
+    loop {
+        let mut disconnected = false;
+        match rx.recv_timeout(Duration::from_millis(5)) {
+            Ok(batch) => {
+                let t = now();
+                graph.update(batch);
+                if graph.identity(*id) != identity {
+                    disconnected = true;
+                }
+                for event in graph.changes(if disconnected { u64::MAX } else { *id }, t, false) {
+                    recorder.push(event);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => disconnected = true,
+            Err(_) => (),
+        }
+        let dropped = lost.swap(0, Relaxed);
+        if dropped > 0 || disconnected {
+            let mut gap = Record::new(now(), Kind::Gap, Op::Lost, 0);
+            gap.lost = (dropped > 0).then_some(dropped);
+            recorder.push(gap);
+            disconnected = true;
+        }
+        let t = now();
+        if t - sampled >= SECOND {
+            let current = load();
+            let mut r = Record::new(t, Kind::Load, Op::Sample, 0);
+            r.interval_ns = Some(t - sampled);
+            if let (Some((total, idle, bytes)), Some((old, prev_idle, _))) = (current, previous) {
+                let delta = total.saturating_sub(old);
+                r.cpu_permille = (delta.saturating_sub(idle.saturating_sub(prev_idle)) * 1000)
+                    .checked_div(delta)
+                    .map(|v| v as u16);
+                r.memory_bytes = Some(bytes);
+            }
+            previous = current;
+            sampled = t;
+            recorder.push(r);
+        }
+        let stop = interrupted.load(Relaxed) || disconnected;
+        for w in recorder.take(t, stop) {
+            let reason = if disconnected {
+                Stop::Disconnected
+            } else if stop {
+                Stop::Interrupted
+            } else {
+                Stop::Complete
+            };
+            let mark = w.id;
+            save(&out, w, requested, reason).map_err(failed)?;
+            saved.push(mark);
+            eprintln!("Saved mark {mark}");
+        }
+        if stop {
+            let code = if interrupted.load(Relaxed) { 130 } else { 1 };
+            return Err((
+                code,
+                format!(
+                    "{}; saved marks {saved:?}",
+                    if code == 130 {
+                        "interrupted"
+                    } else {
+                        "monitor lost"
+                    }
+                ),
+            ));
+        }
+        if let Ok((mut stream, _)) = listener.accept() {
+            if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
+                continue;
+            }
+            stream
+                .set_read_timeout(Some(Duration::from_millis(100)))
+                .map_err(failed)?;
+            let mut request = vec![];
+            if (&stream).take(32).read_to_end(&mut request).is_err() || request != REQUEST {
+                continue;
+            }
+            let m = now();
+            let response = match recorder.mark(m) {
+                Ok(id) => json!({"mark_id":id,"requested_ns":requested}),
+                Err(reason) => json!({"error":reason}),
+            };
+            let _ = serde_json::to_writer(&mut stream, &response);
+        }
+    }
+}

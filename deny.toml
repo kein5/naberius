@@ -4,10 +4,10 @@ targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 [advisories]
 yanked = "deny"
 # Remove these exceptions when serde_json 1.0.154 moves to >=1.0.157.
-# Reassess before adding JSON input to the CLI.
+# Reassess if a dependency enables serde_json/raw_value.
 ignore = [
     { id = "RUSTSEC-2026-0649", reason = "The raw_value feature is disabled and no code deserializes RawValue." },
-    { id = "RUSTSEC-2026-0650", reason = "Only CLI tests parse Value, and their input is our own command output." },
+    { id = "RUSTSEC-2026-0650", reason = "The RawValue dispatch in Value deserialization is disabled without the raw_value feature." },
     { id = "RUSTSEC-2026-0659", reason = "No JSON is deserialized into maps with boolean keys." },
 ]
 
