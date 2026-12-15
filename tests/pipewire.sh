@@ -7,6 +7,10 @@ export XDG_RUNTIME_DIR
 export HOME="$XDG_RUNTIME_DIR" XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
 unset PIPEWIRE_CONFIG_DIR PIPEWIRE_CONFIG_NAME PIPEWIRE_CONFIG_PREFIX
 export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PIPEWIRE_REMOTE=pipewire-0
+# Provide the default metadata store normally created by a session manager.
+config="$XDG_CONFIG_HOME/pipewire/pipewire.conf.d"
+mkdir -p "$config"
+echo 'context.objects = [ { factory = metadata args = { metadata.name = default } } ]' > "$config/default.conf"
 pipewire >"$XDG_RUNTIME_DIR/log" 2>&1 &
 server=$!
 cleanup() { kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf -- "$XDG_RUNTIME_DIR"; }
@@ -20,7 +24,14 @@ node second Audio/Source/Virtual
 bin=${CARGO_TARGET_DIR:-target}/debug/naberius
 out="$XDG_RUNTIME_DIR/cuts"
 pw-link mic:capture_MONO app:playback_MONO
-"$bin" doctor --target app --json
+# Keep the default distinct from the app's link after the switch.
+pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
+check_default() {
+  local snapshot
+  snapshot=$("$bin" doctor --target app --json)
+  [[ $snapshot == *'"default_input":"mic"'* ]] || { echo "Unexpected default input" >&2; return 1; }
+}
+check_default
 "$bin" diagnose --target app --after 1s --out "$out" &
 pid=$!
 for i in {1..100};do test -d "$out" && break; sleep .05;done
@@ -47,21 +58,36 @@ test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 # Keep the switched link intact across a forced exit and a fresh session.
 links=$(pw-link -lI)
 [[ $links == *second:capture_MONO* && $links == *app:playback_MONO* ]]
-check_links() {
+# Exercise both mute states, including the source connected to the target.
+mute_state() {
+  pw-cli enum-params "$1" Props | awk '/Props:mute / { getline; if ($1 == "Bool") print $2 }'
+}
+pw-cli set-param second Props '{ mute: true }' >/dev/null
+for i in {1..100}; do
+  [[ $(mute_state second) == true ]] && break
+  sleep .05
+done
+check_audio_state() {
+  check_default
   local current
   current=$(pw-link -lI)
   [[ $current == "$links" ]] || { echo "PipeWire links changed during monitoring" >&2; return 1; }
+  [[ $(mute_state second) == true && $(mute_state mic) == false ]] || {
+    echo "Unexpected virtual input mute state" >&2
+    return 1
+  }
 }
+check_audio_state
 "$bin" diagnose --target app --out "$out/killed" &
 pid=$!
 for i in {1..100}; do test -d "$out/killed" && break; sleep .05; done
 test -d "$out/killed"
-check_links
+check_audio_state
 kill -KILL "$pid"
 status=0
 wait "$pid" 2>/dev/null || status=$?
 test "$status" = 137
-check_links
+check_audio_state
 
 "$bin" diagnose --target app --out "$out/empty" &
 pid=$!
@@ -70,7 +96,7 @@ test -d "$out/empty"
 kill -INT "$pid"
 wait "$pid" || test "$?" = 130
 test -z "$(ls -A "$out/empty")"
-check_links
+check_audio_state
 
 # Interrupt four overlapping windows while they are still collecting events.
 export LC_ALL=C
@@ -109,4 +135,4 @@ for id in {1..4}; do
     }
     END { exit (bad || count != 4) }'
 done
-check_links
+check_audio_state
