@@ -137,7 +137,12 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
             "select one running session with --session (available IDs: {choices})"
         )));
     }
-    selected.ok_or_else(|| precondition("no matching running session"))
+    selected.ok_or_else(|| {
+        precondition(match session {
+            Some(_) => "No matching running session. Check --session against the ID printed by naberius diagnose.",
+            None => "No running session found. Start naberius diagnose and wait for 'Ready, session' before marking a dropout.",
+        })
+    })
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
