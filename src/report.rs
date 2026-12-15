@@ -143,7 +143,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut last = None;
     let mut rows = BufReader::new(open("events.jsonl")?);
     let mut bytes = Vec::new();
-    for index in 0.. {
+    for index in 0..crate::recorder::LIMIT {
         bytes.clear();
         if rows.read_until(b'\n', &mut bytes)? == 0 {
             break;
@@ -178,7 +178,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             r.memory_bytes = None;
         }
         let key = (r.t_ns, r.seq);
-        if index >= 65536 || !(lo..=hi).contains(&r.t_ns) || last.is_some_and(|p| p >= key) {
+        if !(lo..=hi).contains(&r.t_ns) || last.is_some_and(|p| p >= key) {
             return Err(invalid());
         }
         last = Some(key);
@@ -257,6 +257,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             r.memory_bytes.map(|n| n.to_string()).unwrap_or_default()
         )
         .expect("writing to a String cannot fail");
+    }
+    if !rows.fill_buf()?.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "events.jsonl exceeds the limit of {} events per mark.",
+                crate::recorder::LIMIT
+            ),
+        ));
     }
     if !mark_ids.contains(&m.mark_id) || gaps != m.gaps {
         return Err(invalid());
@@ -737,6 +746,33 @@ mod tests {
             assert_eq!(run(root, Some(&zip)).is_ok(), gaps == 2);
             assert_eq!(zip.exists(), gaps == 2);
         }
+    }
+
+    #[test]
+    fn report_rejects_extra_rows_before_decoding_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut rows =
+            std::io::BufWriter::new(fs::File::create(root.join("events.jsonl")).unwrap());
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        writeln!(rows, "{}", json!(mark)).unwrap();
+        let mut sample = Record::new(0, Kind::Load, Op::Sample, 0);
+        for seq in 1..65_536 {
+            sample.seq = seq;
+            serde_json::to_writer(&mut rows, &sample).unwrap();
+            writeln!(rows).unwrap();
+        }
+        rows.flush().unwrap();
+        assert!(files(root).is_ok());
+        rows.write_all(b"\xff").unwrap();
+        rows.flush().unwrap();
+        let zip = root.join("report.zip");
+        let error = run(root, Some(&zip)).unwrap_err();
+        assert!(error.to_string().contains("65536"), "{error}");
+        assert!(!zip.exists());
     }
 
     #[test]
