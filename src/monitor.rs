@@ -128,11 +128,13 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
         }
         // A killed monitor leaves its socket behind. Never unlink a path that
         // another session could have rebound while we were checking it.
-        match UnixStream::connect(path) {
+        match try_connect_session(&path) {
             Ok(stream) => {
                 ids.push(id);
                 selected = Some(stream);
             }
+            // A full accept queue still belongs to a running session.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => ids.push(id),
             Err(e)
                 if matches!(
                     e.kind(),
@@ -155,7 +157,26 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
             "select one running session with --session (available IDs: {choices})"
         )));
     }
-    selected.ok_or_else(|| missing_session(session))
+    selected.ok_or_else(|| match ids.first() {
+        Some(id) => precondition(format!("Session {id} is busy. Try marking again shortly.")),
+        None => missing_session(session),
+    })
+}
+
+fn try_connect_session(path: &Path) -> io::Result<UnixStream> {
+    use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+
+    let socket = net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+        None,
+    )?;
+    net::connect(&socket, &SocketAddrUnix::new(path)?)?;
+    let stream = UnixStream::from(socket);
+    // Only discovery is nonblocking. The reply uses a read timeout.
+    stream.set_nonblocking(false)?;
+    Ok(stream)
 }
 
 fn missing_session(session: Option<&str>) -> (u8, String) {
@@ -833,6 +854,31 @@ mod tests {
         assert_eq!(cpu_permille(100, 50, 110, 50), Some(1000));
         assert_eq!(cpu_permille(100, 50, 110, 56), Some(400));
         assert_eq!(cpu_permille(0, 0, u64::MAX, 0), Some(1000));
+    }
+
+    #[test]
+    fn a_busy_session_neither_blocks_nor_disappears_from_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("1.sock");
+        let busy = UnixListener::bind(&path).unwrap();
+        rustix::net::listen(&busy, 0).unwrap();
+        let _queued = UnixStream::connect(&path).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let root = dir.path().to_owned();
+        thread::spawn(move || {
+            let _ = tx.send(connect_session(&root, None));
+        });
+        let (code, message) = rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(code, 4);
+        assert!(message.contains("busy"), "{message}");
+
+        let _other = UnixListener::bind(dir.path().join("2.sock")).unwrap();
+        let (_, message) = connect_session(dir.path(), None).unwrap_err();
+        assert!(message.contains("available IDs: 1, 2"), "{message}");
+        assert!(connect_session(dir.path(), Some("2")).is_ok());
     }
 
     #[test]
