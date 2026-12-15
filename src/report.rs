@@ -113,7 +113,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let mut r: Record = serde_json::from_str(&line?)
             .map_err(|err| capture_error("events.jsonl", index, err))?;
         // Legacy overflow rows may still carry fields from the displaced event.
-        if r.kind == Kind::Gap {
+        if r.kind != Kind::Gap {
+            r.lost = None;
+        }
+        if !matches!(r.kind, Kind::Node | Kind::Port | Kind::Link | Kind::Default) {
             r.from = None;
             r.to = None;
             r.state = None;
@@ -337,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_gaps_do_not_publish_displaced_event_fields() {
+    fn timeline_only_publishes_fields_for_the_event_kind() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
@@ -359,7 +362,17 @@ mod tests {
             lost: Some(2),
             ..sample
         };
-        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        sample.from = gap.from;
+        sample.to = gap.to;
+        sample.state = gap.state;
+        sample.lost = Some(99);
+        let mark = Record {
+            from: gap.from,
+            to: gap.to,
+            state: gap.state,
+            lost: Some(99),
+            ..Record::new(0, Kind::Mark, Op::Dropout, 1)
+        };
         fs::write(
             root.join("events.jsonl"),
             format!("{}\n{}\n{}\n", json!(sample), json!(gap), json!(mark)),
@@ -367,8 +380,13 @@ mod tests {
         .unwrap();
         let shared = files(root).unwrap();
         let mut rows = shared["timeline.csv"].lines().skip(1);
-        assert!(rows.next().unwrap().ends_with(",1000000000,250,4096,"));
+        assert!(
+            rows.next()
+                .unwrap()
+                .ends_with(",load,,,,sample,,,1000000000,250,4096,")
+        );
         assert!(rows.next().unwrap().ends_with(",gap,,,,overflow,2,,,,,"));
+        assert!(rows.next().unwrap().ends_with(",mark,,,,dropout,,,,,,"));
     }
 
     #[test]
