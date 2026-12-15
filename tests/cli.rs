@@ -62,26 +62,26 @@ fn bench_is_gated() {
 }
 
 #[test]
-fn report_identifies_missing_capture_files() {
+fn report_guides_users_to_a_complete_capture_directory() {
     let dir = tempfile::tempdir().unwrap();
     let zip = dir.path().join("report.zip");
-    let check_missing = |missing: &str| {
+    let check_input = |input: &str, hint: &str| {
         for args in [vec!["--preview"], vec!["--redact", "--out", "report.zip"]] {
             let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
                 .current_dir(dir.path())
-                .args(["report", ".", "--json"])
+                .args(["report", input, "--json"])
                 .args(args)
                 .output()
                 .unwrap();
             assert_eq!(output.status.code(), Some(1));
             let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             let error = payload["error"].as_str().unwrap();
-            assert!(error.contains(missing), "{error}");
+            assert!(error.contains(hint), "{error}");
             assert!(error.contains("single saved mark"));
             assert!(!zip.exists());
         }
     };
-    check_missing("manifest.json");
+    check_input(".", "Missing manifest.json");
     std::fs::write(
         dir.path().join("manifest.json"),
         serde_json::json!({
@@ -91,7 +91,8 @@ fn report_identifies_missing_capture_files() {
         .to_string(),
     )
     .unwrap();
-    check_missing("events.jsonl");
+    check_input(".", "Missing events.jsonl");
+    check_input("manifest.json", "directory path");
 }
 
 #[test]
