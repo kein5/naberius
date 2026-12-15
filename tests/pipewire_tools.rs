@@ -98,3 +98,29 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
         assert!(!root.path().join("naberius").exists());
     }
 }
+
+#[test]
+fn doctor_identifies_invalid_snapshots_without_echoing_private_values() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let dump = root.path().join("pw-dump");
+    for data in [r#""SECRET""#, "[", ""] {
+        fs::write(&dump, format!("#!/bin/sh\necho '{data}'\n")).unwrap();
+        fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("PATH", root.path())
+            .args(["doctor", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(!error.contains("SECRET"), "{error}");
+        assert!(
+            error.contains("pw-dump") && error.contains("snapshot"),
+            "{error}"
+        );
+        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+    }
+}

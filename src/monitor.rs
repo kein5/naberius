@@ -52,7 +52,15 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
         return Err(precondition("PipeWire unavailable"));
     }
     let mut graph = Graph::default();
-    graph.update(serde_json::from_slice(&output.stdout).map_err(failed)?);
+    let snapshot = serde_json::from_slice(&output.stdout).map_err(|err| {
+        // Serde type errors can quote private values from the snapshot.
+        failed(format!(
+            "Invalid PipeWire snapshot from pw-dump at line {}, column {}. Check that pw-dump -N returns a JSON array.",
+            err.line(),
+            err.column()
+        ))
+    })?;
+    graph.update(snapshot);
     let result = graph.doctor(target);
     if target.is_some() && graph.targets(target).len() != 1 {
         return Err(precondition(result));
