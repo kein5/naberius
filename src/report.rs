@@ -1,4 +1,4 @@
-use crate::recorder::{Kind, Op, Record, Source};
+use crate::recorder::{Kind, Op, Record, Source, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -97,6 +97,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed = 0;
     let mut added = 0;
     let mut default_updates = 0;
+    let mut path_error = false;
     let mut removal = None;
     let mut interval_ns = None;
     let mut mark_ids = BTreeSet::new();
@@ -173,6 +174,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             _ => (),
         }
+        // A removal carries the last known state of the departing object.
+        path_error |= matches!(r.kind, Kind::Node | Kind::Link)
+            && matches!(r.op, Op::Snapshot | Op::Add | Op::Change)
+            && r.state == Some(State::Error);
         let role = match (r.kind, m.target_object_id) {
             (Kind::Node, Some(id)) if r.object_id == id => "target",
             (Kind::Node, Some(_)) => "upstream",
@@ -246,6 +251,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         String::new()
     };
+    let error_note = if path_error {
+        "\n\nA node or link on the monitored path reported an error state."
+    } else {
+        ""
+    };
     let (cause, next) = if gaps > 0 {
         (
             "Missing observations may hide changes in the audio path.",
@@ -259,11 +269,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         (
             "No link removal was recorded in this window. The cause remains unknown.",
-            "Check node states and link states near the mark in timeline.csv.",
+            if path_error {
+                "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
+            } else {
+                "Check node states and link states near the mark in timeline.csv."
+            },
         )
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         m.gaps
     );
     Ok(BTreeMap::from([
@@ -473,6 +487,32 @@ mod tests {
             vec![remove, Record { t_ns: -1, ..add }, mark, add],
         ] {
             assert!(!report(&rows).contains("observed interval"), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn report_distinguishes_observed_errors_from_state_on_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (kind, op, state, expected) in [
+            (Kind::Node, Op::Snapshot, State::Error, true),
+            (Kind::Link, Op::Add, State::Error, true),
+            (Kind::Node, Op::Change, State::Error, true),
+            (Kind::Link, Op::Remove, State::Error, false),
+            (Kind::Node, Op::Change, State::Idle, false),
+            (Kind::Default, Op::Change, State::Error, false),
+        ] {
+            let mut row = Record::new(-1, kind, op, 2);
+            row.state = Some(state);
+            let rows = format!("{}\n{}\n", json!(row), json!(mark));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert_eq!(report.contains("reported an error state"), expected);
+            assert_eq!(report.contains("Check the error rows"), expected);
         }
     }
 
