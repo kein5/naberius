@@ -9,7 +9,7 @@ use std::{
     env, fs,
     io::{self, BufReader, BufWriter, Read, Write},
     os::unix::{
-        fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
         process::CommandExt,
     },
@@ -93,7 +93,8 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
     let mut selected = None;
     let mut ids = Vec::new();
     for entry in fs::read_dir(dir).map_err(failed)? {
-        let path = entry.map_err(failed)?.path();
+        let entry = entry.map_err(failed)?;
+        let path = entry.path();
         // diagnose names each socket after its process ID.
         let Some(name) = path
             .file_name()
@@ -107,6 +108,13 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
         };
         if session.is_some_and(|wanted| wanted != name) {
             continue;
+        }
+        // A symlink to a live socket must not count as a second session.
+        match entry.file_type() {
+            Ok(kind) if kind.is_socket() => (),
+            Ok(_) => continue,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(failed(err)),
         }
         // A killed monitor leaves its socket behind. Never unlink a path that
         // another session could have rebound while we were checking it.
@@ -620,6 +628,9 @@ mod tests {
         assert_eq!(connect(None).unwrap_err().0, 4);
 
         let live = UnixListener::bind(dir.path().join("2.sock")).unwrap();
+        std::os::unix::fs::symlink("2.sock", dir.path().join("4.sock")).unwrap();
+        fs::write(dir.path().join("5.sock"), "unrelated").unwrap();
+        assert_eq!(connect(Some("4")).unwrap_err().0, 4);
         assert_eq!(connect(Some("1")).unwrap_err().0, 4);
         let selected = connect(None).unwrap();
         assert_eq!(
