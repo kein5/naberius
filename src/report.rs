@@ -85,7 +85,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut interval_ns = None;
     let mut marks = 0;
     let mut gaps = 0u64;
-    let mut has_host_load = false;
+    let mut host_samples = 0;
+    let mut cpu_readings = 0;
+    let mut memory_readings = 0;
     let mut has_other_load = false;
     let mut last = None;
     let rows = BufReader::new(open("events.jsonl")?);
@@ -110,7 +112,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         match (r.kind, r.op) {
             (Kind::Gap, _) => gaps += 1,
             (Kind::Default, Op::Add | Op::Change | Op::Remove) => default_updates += 1,
-            (Kind::Load, Op::Sample) if r.source == Source::Host => has_host_load = true,
+            (Kind::Load, Op::Sample) if r.source == Source::Host => {
+                host_samples += 1;
+                cpu_readings += usize::from(r.cpu_permille.is_some());
+                memory_readings += usize::from(r.memory_bytes.is_some());
+            }
             (Kind::Load, _) => has_other_load = true,
             (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
             (Kind::Mark, _) if r.object_id == m.mark_id => return Err(invalid()),
@@ -188,10 +194,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let [first, last] = m.actual_ns.map(ms);
         format!("\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms.")
     };
-    let load_note = if has_host_load && !has_other_load {
-        "\n\nCPU and memory readings in timeline.csv cover the whole host. The cpu_permille column uses 1000 for 100% CPU usage."
+    let load_note = if host_samples > 0 && !has_other_load {
+        format!(
+            "\n\nLoad samples in timeline.csv cover the whole host. CPU usage was available in {cpu_readings} of {host_samples} and memory usage in {memory_readings} of {host_samples}. The cpu_permille column uses 1000 for 100% CPU usage."
+        )
     } else {
-        ""
+        String::new()
     };
     let (cause, next) = if gaps > 0 {
         (
@@ -305,10 +313,19 @@ mod tests {
             source: Source::Registry,
             ..host
         };
+        let mut memory_only = Record::new(-1, Kind::Load, Op::Sample, 0);
+        memory_only.memory_bytes = Some(0);
+        let missing = Record::new(-2, Kind::Load, Op::Sample, 0);
+        let mut complete = host;
+        complete.cpu_permille = Some(0);
+        complete.memory_bytes = Some(4096);
         for (rows, expected) in [
-            (vec![mark], false),
-            (vec![host, mark], true),
-            (vec![host, other, mark], false),
+            (vec![mark], None),
+            (vec![host, other, mark], None),
+            (vec![host, mark], Some((1, 1, 0))),
+            (vec![missing, mark], Some((1, 0, 0))),
+            (vec![complete, mark], Some((1, 1, 1))),
+            (vec![complete, memory_only, mark], Some((2, 1, 2))),
         ] {
             let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
             for row in rows {
@@ -316,7 +333,14 @@ mod tests {
             }
             drop(events);
             let report = files(root).unwrap();
-            assert_eq!(report["report.md"].contains("whole host"), expected);
+            let body = &report["report.md"];
+            assert_eq!(body.contains("whole host"), expected.is_some());
+            if let Some((total, cpu, memory)) = expected {
+                assert!(body.contains(&format!("CPU usage was available in {cpu} of {total}")));
+                assert!(body.contains(&format!("memory usage in {memory} of {total}")));
+            } else {
+                assert!(!body.contains("CPU usage was available"));
+            }
         }
     }
 
