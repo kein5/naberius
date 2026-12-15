@@ -8,7 +8,7 @@ pub struct Graph {
     objects: BTreeMap<u64, Object>,
     generations: BTreeMap<u64, u64>,
     next: u64,
-    default: Option<String>,
+    default_input: Option<(u64, String)>,
     visible: BTreeMap<u64, Record>,
 }
 struct Object {
@@ -27,6 +27,13 @@ impl Graph {
             };
             if item.get("info") == Some(&Value::Null) {
                 self.objects.remove(&id);
+                if self
+                    .default_input
+                    .as_ref()
+                    .is_some_and(|(owner, _)| *owner == id)
+                {
+                    self.default_input = None;
+                }
                 continue;
             }
             let kind = match item["type"].as_str() {
@@ -34,12 +41,16 @@ impl Graph {
                 Some("PipeWire:Interface:Port") => Kind::Port,
                 Some("PipeWire:Interface:Link") => Kind::Link,
                 Some("PipeWire:Interface:Metadata") => {
-                    if let Some(values) = item["metadata"].as_array() {
-                        for v in values {
-                            if v["key"] == "default.audio.source" {
-                                self.default = v["value"]["name"].as_str().map(str::to_owned);
-                            }
-                        }
+                    // Monitor batches contain deltas. An empty array doesn't identify the deleted key.
+                    if item["props"]["metadata.name"] == "default"
+                        && let Some(values) = item["metadata"].as_array()
+                        && let Some(source) = values
+                            .iter()
+                            .find(|v| v["subject"] == 0 && v["key"] == "default.audio.source")
+                    {
+                        self.default_input = source["value"]["name"]
+                            .as_str()
+                            .map(|name| (id, name.to_owned()));
                     }
                     continue;
                 }
@@ -113,7 +124,7 @@ impl Graph {
             })
             .collect();
         json!({"connected":true,"nodes":nodes.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),
-            "default_input":self.default,"links":links,"statistics":null,"statistics_reason":"unsupported",
+            "default_input":self.default_input.as_ref().map(|(_, name)| name),"links":links,"statistics":null,"statistics_reason":"unsupported",
             "creation_permission":null,"remnants":null})
     }
     pub fn identity(&self, id: u64) -> Option<u64> {
@@ -151,7 +162,7 @@ impl Graph {
             }
             current.insert(r.object_id, r);
         }
-        if let Some(name) = &self.default {
+        if let Some((_, name)) = &self.default_input {
             let mut r = Record::new(0, Kind::Default, Op::Add, 0);
             r.to = self
                 .objects
@@ -181,5 +192,49 @@ impl Graph {
         }
         self.visible = current;
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_input_follows_the_global_property_and_its_owner() {
+        let mut graph = Graph::default();
+        let metadata = |id, name: &str, values: Value| {
+            json!({
+                "id":id, "type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":name}, "metadata":values
+            })
+        };
+        let source = |subject, name: &str| {
+            json!({
+                "subject":subject, "key":"default.audio.source", "value":{"name":name}
+            })
+        };
+        let initial = metadata(31, "default", json!([source(0, "mic"), source(8, "other")]));
+        graph.update(vec![
+            initial.clone(),
+            metadata(32, "settings", json!([source(0, "other")])),
+        ]);
+        assert_eq!(graph.doctor(None)["default_input"], "mic");
+        assert_eq!(graph.changes(8, 0, true)[0].op, Op::Snapshot);
+        graph.update(vec![json!({"id":32,"info":null})]);
+        assert!(graph.changes(8, 1, false).is_empty());
+
+        graph.update(vec![metadata(
+            31,
+            "default",
+            json!([{"subject":0,"key":"default.audio.sink"}]),
+        )]);
+        assert!(graph.changes(8, 2, false).is_empty());
+        graph.update(vec![metadata(31, "default", json!([]))]);
+        assert!(graph.changes(8, 3, false).is_empty());
+        graph.update(vec![json!({"id":31,"info":null})]);
+        assert_eq!(graph.changes(8, 4, false)[0].op, Op::Remove);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        graph.update(vec![initial]);
+        assert_eq!(graph.changes(8, 5, false)[0].op, Op::Add);
     }
 }
