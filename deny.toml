@@ -15,13 +15,25 @@ ignore = [
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
 confidence-threshold = 0.93
 # The YAML decoder uses encoding_rs under (Apache-2.0 OR MIT) AND BSD-3-Clause.
-exceptions = [{ crate = "encoding_rs@=0.8.44", allow = ["BSD-3-Clause"] }]
+exceptions = [
+    { crate = "encoding_rs@=0.8.44", allow = ["BSD-3-Clause"] },
+    # Build dependencies for generating PipeWire bindings and locating system libraries.
+    { crate = "bindgen@=0.72.1", allow = ["BSD-3-Clause"] },
+    { crate = "libloading@=0.8.9", allow = ["ISC"] },
+    { crate = "target-lexicon@=0.13.5", allow = ["Apache-2.0 WITH LLVM-exception"] },
+]
 
 [bans]
 multiple-versions = "deny"
 wildcards = "deny"
 # serde_derive 1.0.228 needs syn 2 while clap_derive 4.6.7 needs syn 3.
-skip = [{ crate = "syn@=2.0.119" }]
+skip = [
+    { crate = "syn@=2.0.119" },
+    # bindgen and its cexpr dependency need older versions than serde-saphyr, libspa and cc.
+    { crate = "annotate-snippets@=0.11.5" },
+    { crate = "nom@=7.1.3" },
+    { crate = "shlex@=1.3.0" },
+]
 
 [sources]
 unknown-registry = "deny"

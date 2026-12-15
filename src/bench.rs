@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+mod calibration;
+#[cfg(target_os = "linux")]
 mod preflight;
 use clap::{Subcommand, ValueEnum};
 use std::path::PathBuf;
@@ -51,6 +53,7 @@ impl Bench {
     pub fn run(self) -> crate::Outcome {
         match self {
             Self::Preflight { scenario, target } => preflight::run(&scenario, &target),
+            Self::Calibrate { out } => calibration::run(&out),
             _ => crate::unavailable(),
         }
     }
