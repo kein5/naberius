@@ -80,6 +80,15 @@ impl Graph {
                 Some("suspended") => Some(State::Suspended),
                 _ => None,
             };
+            // A port's owner is not a fallback for a missing link endpoint.
+            let (input, output) = match kind {
+                Kind::Link => (
+                    info["input-node-id"].as_u64(),
+                    info["output-node-id"].as_u64(),
+                ),
+                Kind::Port => (p["node.id"].as_u64(), None),
+                _ => (None, None),
+            };
             self.objects.insert(
                 id,
                 Object {
@@ -87,10 +96,8 @@ impl Graph {
                     serial,
                     name: p["node.name"].as_str().unwrap_or_default().into(),
                     app: p["application.name"].as_str().unwrap_or_default().into(),
-                    input: info["input-node-id"]
-                        .as_u64()
-                        .or_else(|| p["node.id"].as_u64()),
-                    output: info["output-node-id"].as_u64(),
+                    input,
+                    output,
                 },
             );
         }
@@ -282,6 +289,24 @@ mod tests {
             removed.iter().map(|r| r.object_id).collect::<Vec<_>>(),
             [1, 2, 6, 7, 8]
         );
+    }
+
+    #[test]
+    fn only_link_endpoints_can_extend_the_upstream_path() {
+        let mut graph = Graph::default();
+        let mut incomplete = link(3, 1, 2);
+        incomplete["info"]["input-node-id"] = Value::Null;
+        incomplete["info"]["props"]["node.id"] = json!(2);
+        let port = json!({"id":4,"type":"PipeWire:Interface:Port",
+            "info":{"output-node-id":1,"props":{"object.serial":104,"node.id":2}}});
+        graph.update(vec![node(1), node(2), incomplete, port]);
+
+        assert_eq!(graph.doctor(Some("serial:102"))["links"], json!([]));
+        let rows = graph.changes(2, 0, true);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].kind, Kind::Node);
+        assert_eq!(rows[1].kind, Kind::Port);
+        assert_eq!((rows[1].from, rows[1].to), (None, Some(rows[0].object_id)));
     }
 
     #[test]
