@@ -130,6 +130,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Gap, _) => gaps += 1,
             (Kind::Default, Op::Add | Op::Change | Op::Remove) => default_updates += 1,
             (Kind::Load, Op::Sample) if r.source == Source::Host => {
+                if r.interval_ns.is_some_and(|ns| ns <= 0)
+                    || r.cpu_permille.is_some_and(|cpu| cpu > 1000)
+                {
+                    return Err(invalid());
+                }
                 host_samples += 1;
                 cpu_readings += usize::from(r.cpu_permille.is_some());
                 memory_readings += usize::from(r.memory_bytes.is_some());
@@ -280,6 +285,34 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn host_sample_bounds_apply_to_preview_and_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (interval, cpu, valid) in [
+            (Some(1), Some(1001), false),
+            (Some(0), None, false),
+            (Some(-1), Some(0), false),
+            (Some(1), Some(1000), true),
+            (None, Some(0), true),
+            (None, None, true),
+        ] {
+            let mut sample = Record::new(-1, Kind::Load, Op::Sample, 0);
+            sample.interval_ns = interval;
+            sample.cpu_permille = cpu;
+            let rows = format!("{}\n{}\n", json!(sample), json!(mark));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let out = root.join(format!("{interval:?}-{cpu:?}.zip"));
+            assert_eq!(run(root, None).is_ok(), valid, "{interval:?} {cpu:?}");
+            assert_eq!(run(root, Some(&out)).is_ok(), valid);
+            assert_eq!(out.exists(), valid);
+        }
+    }
+
     #[test]
     fn legacy_gaps_do_not_publish_displaced_event_fields() {
         let dir = tempfile::tempdir().unwrap();
