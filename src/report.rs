@@ -1,4 +1,4 @@
-use crate::recorder::{Kind, Op, Record};
+use crate::recorder::{Kind, Op, Record, Source};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -67,6 +67,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut added = 0;
     let mut marks = 0;
     let mut gaps = 0u64;
+    let mut has_host_load = false;
+    let mut has_other_load = false;
     let mut last = None;
     let rows = BufReader::new(fs::File::open(dir.join("events.jsonl"))?);
     for (index, line) in rows.lines().enumerate() {
@@ -78,6 +80,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         last = Some(key);
         match (r.kind, r.op) {
             (Kind::Gap, _) => gaps += 1,
+            (Kind::Load, Op::Sample) if r.source == Source::Host => has_host_load = true,
+            (Kind::Load, _) => has_other_load = true,
             (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
             (Kind::Link, Op::Remove) => removed += 1,
             (Kind::Link, Op::Add) => added += 1,
@@ -119,8 +123,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let [first, last] = m.actual_ns.map(ms);
         format!("\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms.")
     };
+    let load_note = if has_host_load && !has_other_load {
+        "\n\nCPU and memory readings in timeline.csv cover the whole host. The cpu_permille column uses 1000 for 100% CPU usage."
+    } else {
+        ""
+    };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{coverage}\n\n## Possible cause\nAn input change can interrupt a connection.\n\n## Next check\nCompare link endpoints with default input changes in timeline.csv. Repeat with a fixed input.\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{coverage}{load_note}\n\n## Possible cause\nAn input change can interrupt a connection.\n\n## Next check\nCompare link endpoints with default input changes in timeline.csv. Repeat with a fixed input.\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         m.gaps
     );
     Ok(BTreeMap::from([
@@ -157,6 +166,36 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn host_load_note_requires_unambiguous_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-2,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let mut host = Record::new(-2, Kind::Load, Op::Sample, 0);
+        host.cpu_permille = Some(250);
+        let other = Record {
+            t_ns: -1,
+            source: Source::Registry,
+            ..host
+        };
+        for (rows, expected) in [
+            (vec![mark], false),
+            (vec![host, mark], true),
+            (vec![host, other, mark], false),
+        ] {
+            let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+            for row in rows {
+                writeln!(events, "{}", json!(row)).unwrap();
+            }
+            drop(events);
+            let report = files(root).unwrap();
+            assert_eq!(report["report.md"].contains("whole host"), expected);
+        }
+    }
+
     #[test]
     fn node_roles_do_not_expose_local_ids_or_guess_legacy_roles() {
         let dir = tempfile::tempdir().unwrap();
