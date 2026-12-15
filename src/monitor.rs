@@ -66,18 +66,30 @@ fn directory() -> io::Result<PathBuf> {
 const REQUEST: &[u8] = b"1 dropout\n";
 fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8, String)> {
     let mut selected = None;
+    let mut ids = Vec::new();
     for entry in fs::read_dir(dir).map_err(failed)? {
         let path = entry.map_err(failed)?.path();
-        if path.extension().is_none_or(|s| s != "sock")
-            || session.is_some_and(|id| path.file_stem() != Some(id.as_ref()))
-        {
+        // diagnose names each socket after its process ID.
+        let Some(name) = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix(".sock"))
+        else {
+            continue;
+        };
+        let Ok(id) = name.parse::<u32>() else {
+            continue;
+        };
+        if id == 0 || name != id.to_string() || session.is_some_and(|wanted| wanted != name) {
             continue;
         }
         // A killed monitor leaves its socket behind. Never unlink a path that
         // another session could have rebound while we were checking it.
         match UnixStream::connect(path) {
-            Ok(stream) if selected.is_none() => selected = Some(stream),
-            Ok(_) => return Err(precondition("select one running session with --session")),
+            Ok(stream) => {
+                ids.push(id);
+                selected = Some(stream);
+            }
             Err(e)
                 if matches!(
                     e.kind(),
@@ -88,6 +100,17 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
             }
             Err(e) => return Err(precondition(e)),
         }
+    }
+    if ids.len() > 1 {
+        ids.sort_unstable();
+        let choices = ids
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(precondition(format!(
+            "select one running session with --session (available IDs: {choices})"
+        )));
     }
     selected.ok_or_else(|| precondition("no matching running session"))
 }
@@ -458,7 +481,14 @@ mod tests {
         assert!(stale.exists());
 
         let other = UnixListener::bind(dir.path().join("3.sock")).unwrap();
-        assert_eq!(connect(None).unwrap_err().0, 4);
+        let _third = UnixListener::bind(dir.path().join("10.sock")).unwrap();
+        let _unrelated = UnixListener::bind(dir.path().join("other.sock")).unwrap();
+        let (code, message) = connect(None).unwrap_err();
+        assert_eq!(code, 4);
+        assert_eq!(
+            message,
+            "select one running session with --session (available IDs: 2, 3, 10)"
+        );
         assert_eq!(
             connect(Some("3"))
                 .unwrap()
