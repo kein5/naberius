@@ -93,8 +93,16 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     if marks != 1 || gaps != m.gaps {
         return Err(invalid());
     }
+    let coverage = if m.actual_ns == m.requested_ns {
+        String::new()
+    } else {
+        let ms = |ns: i64| ns as f64 / 1e6;
+        let [start, end] = m.requested_ns.map(ms);
+        let [first, last] = m.actual_ns.map(ms);
+        format!("\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms.")
+    };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.\n\n## Possible cause\nAn input change can interrupt a connection.\n\n## Next check\nCompare link endpoints with default input changes in timeline.csv. Repeat with a fixed input.\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{coverage}\n\n## Possible cause\nAn input change can interrupt a connection.\n\n## Next check\nCompare link endpoints with default input changes in timeline.csv. Repeat with a fixed input.\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         m.gaps
     );
     Ok(BTreeMap::from([
@@ -152,6 +160,39 @@ mod tests {
             assert_eq!(run(root, None).is_ok(), gaps == 2);
             assert_eq!(run(root, Some(&zip)).is_ok(), gaps == 2);
             assert_eq!(zip.exists(), gaps == 2);
+        }
+    }
+
+    #[test]
+    fn partial_window_is_visible_even_without_gaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
+        for (actual, stop, expected) in [
+            (
+                [-800_000_000, 100_000_000],
+                "complete",
+                "Recorded -800 to 100 ms.",
+            ),
+            (
+                [-1_000_000_000, 250_000],
+                "interrupted",
+                "Recorded -1000 to 0.25 ms.",
+            ),
+            ([0, 0], "disconnected", "Recorded 0 to 0 ms."),
+            ([-1_000_000_000, 100_000_000], "complete", ""),
+        ] {
+            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,100000000],
+                "actual_ns":actual,"stats_available":false,"gaps":0,"stop":stop});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let files = files(root).unwrap();
+            let report = &files["report.md"];
+            assert_eq!(report.contains("Partial window"), !expected.is_empty());
+            if !expected.is_empty() {
+                assert!(report.contains("Requested -1000 to 100 ms."));
+                assert!(report.contains(expected));
+            }
         }
     }
 
