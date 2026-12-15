@@ -78,6 +78,7 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
     let dump = root.path().join("pw-dump");
     for script in [
         "exit 1",
+        "echo '[]'",
         "echo '[{\"id\":8,\"info\":null}]'",
         "echo 'SECRET'",
     ] {

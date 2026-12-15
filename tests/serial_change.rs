@@ -52,7 +52,8 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             "info": {"props": {"node.name": "app", "object.serial": serial}}
         }])
     };
-    // A departing client can appear before the initial registry dump on restart.
+    // Empty batches and departing clients can precede the initial registry dump.
+    writeln!(input, "[]").unwrap();
     writeln!(input, "{}", json!([{"id":51,"info":null}])).unwrap();
     writeln!(input, "{}", batch(41)).unwrap();
     let mut ready = String::new();

@@ -355,7 +355,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         }
     });
     let mut graph = Graph::default();
-    // pw-dump can emit removals for departing clients before the initial snapshot.
+    // Empty batches and removal-only updates provide no initial registry state.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let remaining = deadline
@@ -375,10 +375,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 ));
             }
         };
-        if !batch.is_empty()
-            && batch
-                .iter()
-                .all(|item| item.get("info") == Some(&Value::Null))
+        if batch
+            .iter()
+            .all(|item| item.get("info") == Some(&Value::Null))
         {
             continue;
         }
