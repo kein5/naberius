@@ -117,7 +117,12 @@ impl Graph {
             .values()
             .filter(|o| {
                 o.row.kind == Kind::Link
-                    && target.is_none_or(|_| nodes.iter().any(|(id, _)| Some(*id) == o.input))
+                    // targets() preserves the registry ID order of the BTreeMap.
+                    && target.is_none_or(|_| {
+                        o.input.is_some_and(|input| {
+                            nodes.binary_search_by_key(&input, |(id, _)| *id).is_ok()
+                        })
+                    })
             })
             .map(|o| {
                 let serial = |id: Option<u64>| self.node(id?).map(|o| o.serial);
@@ -437,5 +442,35 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.op, Op::Snapshot);
         assert_eq!((snapshot.from, snapshot.to), (None, graph.identity(9)));
+    }
+
+    #[test]
+    fn doctor_filters_links_by_input_across_multiple_matches() {
+        let mut graph = Graph::default();
+        let node = |id, app| {
+            json!({"id":id,"type":"PipeWire:Interface:Node",
+            "info":{"props":{"object.serial":100-id,"application.name":app}}})
+        };
+        let link = |id, from, to| {
+            json!({"id":id,"type":"PipeWire:Interface:Link",
+            "info":{"output-node-id":from,"input-node-id":to,"props":{"object.serial":id}}})
+        };
+        graph.update(vec![
+            node(9, "app"),
+            node(3, "other"),
+            node(1, "app"),
+            link(10, 3, 9),
+            link(11, 3, 1),
+            link(12, 9, 3),
+            link(13, 3, 8),
+        ]);
+        assert_eq!(
+            graph.doctor(Some("app"))["links"],
+            json!([
+                {"from":97,"to":91}, {"from":97,"to":99}
+            ])
+        );
+        assert_eq!(graph.doctor(Some("missing"))["links"], json!([]));
+        assert_eq!(graph.doctor(None)["links"].as_array().unwrap().len(), 4);
     }
 }
