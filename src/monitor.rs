@@ -129,6 +129,40 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
     selected.ok_or_else(|| precondition("no matching running session"))
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum MarkReply {
+    Accepted {
+        mark_id: u64,
+        requested_ns: [i64; 2],
+    },
+    Rejected {
+        error: String,
+    },
+}
+
+fn read_mark_reply(reader: impl Read) -> crate::Outcome {
+    const LIMIT: u64 = 1024;
+    let mut bytes = Vec::new();
+    reader
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    let invalid = || failed("Invalid mark reply from the monitoring session");
+    if bytes.len() > LIMIT as usize {
+        return Err(invalid());
+    }
+    let reply: MarkReply = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    match reply {
+        MarkReply::Rejected { error } => Err(precondition(error)),
+        MarkReply::Accepted {
+            mark_id,
+            requested_ns: [start, end],
+        } if mark_id > 0 && start < 0 && end >= 0 => Ok(json!(reply)),
+        _ => Err(invalid()),
+    }
+}
+
 pub fn mark(session: Option<String>) -> crate::Outcome {
     let mut stream = connect_session(&directory().map_err(failed)?, session.as_deref())?;
     stream
@@ -136,11 +170,7 @@ pub fn mark(session: Option<String>) -> crate::Outcome {
         .map_err(failed)?;
     stream.write_all(REQUEST).map_err(failed)?;
     stream.shutdown(std::net::Shutdown::Write).map_err(failed)?;
-    let reply: Value = serde_json::from_reader(stream.take(1024)).map_err(failed)?;
-    if let Some(error) = reply["error"].as_str() {
-        return Err(precondition(error));
-    }
-    Ok(reply)
+    read_mark_reply(stream)
 }
 struct Session(PathBuf);
 impl Drop for Session {
@@ -432,8 +462,13 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             }
             let m = now();
             let response = match recorder.mark(m) {
-                Ok(id) => json!({"mark_id":id,"requested_ns":requested}),
-                Err(reason) => json!({"error":reason}),
+                Ok(id) => MarkReply::Accepted {
+                    mark_id: id,
+                    requested_ns: requested,
+                },
+                Err(reason) => MarkReply::Rejected {
+                    error: reason.to_owned(),
+                },
             };
             let _ = serde_json::to_writer(&mut stream, &response);
         }
@@ -443,6 +478,34 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mark_requires_an_acknowledgment_with_an_id_and_window() {
+        let accepted = r#"{"mark_id":1,"requested_ns":[-1000000000,0]}"#;
+        assert_eq!(
+            read_mark_reply(accepted.as_bytes()).unwrap(),
+            serde_json::from_str::<Value>(accepted).unwrap()
+        );
+        assert_eq!(
+            read_mark_reply(br#"{"error":"four windows already open"}"#.as_slice()),
+            Err(precondition("four windows already open"))
+        );
+
+        for reply in [
+            "{}",
+            r#"{"mark_id":1}"#,
+            r#"{"mark_id":0,"requested_ns":[-1000000000,0]}"#,
+            r#"{"mark_id":1,"requested_ns":[0,-1]}"#,
+            r#"{"mark_id":1,"requested_ns":[-1000000000,0],"error":"conflict"}"#,
+            &format!("{accepted:1024}x"),
+        ] {
+            assert_eq!(
+                read_mark_reply(reply.as_bytes()).unwrap_err().0,
+                1,
+                "{reply}"
+            );
+        }
+    }
 
     #[test]
     fn missing_host_readings_only_affect_dependent_values() {
