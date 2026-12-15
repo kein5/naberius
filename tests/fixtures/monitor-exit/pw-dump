@@ -1,0 +1,7 @@
+#!/bin/sh
+if [ -n "$TEST_SNAPSHOT" ]; then
+    printf '%s\n' "$TEST_SNAPSHOT"
+else
+    echo subscribed >&2
+    exec /bin/cat
+fi

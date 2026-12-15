@@ -2,28 +2,30 @@
 
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
-    fs,
     io::{BufRead, BufReader, Read},
-    os::{
-        fd::OwnedFd,
-        unix::{fs::PermissionsExt, net::UnixStream},
-    },
+    os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
     time::Duration,
 };
 
+fn cli() -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_naberius"));
+    command
+        .env(
+            "PATH",
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/monitor-exit"),
+        )
+        .env_remove("TEST_SNAPSHOT");
+    command
+}
+
 fn idle_subscription() -> (tempfile::TempDir, Child, UnixStream) {
     let root = tempfile::tempdir().unwrap();
-    let dump = root.path().join("pw-dump");
-    fs::write(&dump, "#!/bin/sh\necho subscribed >&2\nexec /bin/cat\n").unwrap();
-    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
-
     // Keep the input open and silent. EOF on our end proves the child exited
     // without having to send another notification to a broken stdout pipe.
     let (peer, input) = UnixStream::pair().unwrap();
-    let mut monitor = Command::new(env!("CARGO_BIN_EXE_naberius"))
+    let mut monitor = cli()
         .current_dir(root.path())
-        .env("PATH", root.path())
         .env("XDG_RUNTIME_DIR", root.path())
         .args(["diagnose", "--target", "app", "--out", "cuts"])
         .stdin(OwnedFd::from(input))
@@ -62,27 +64,21 @@ fn interrupt_before_initial_snapshot_cancels_startup() {
 #[test]
 fn target_errors_explain_how_to_select_one_node() {
     let root = tempfile::tempdir().unwrap();
-    let dump = root.path().join("pw-dump");
     let nodes = [41, 42].map(|id| {
         serde_json::json!({
             "id":id, "type":"PipeWire:Interface:Node",
             "info":{"props":{"application.name":"app","object.serial":id}}
         })
     });
-    fs::write(
-        &dump,
-        format!("#!/bin/sh\necho '{}'\n", serde_json::json!(nodes)),
-    )
-    .unwrap();
-    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    let snapshot = serde_json::json!(nodes).to_string();
     for command in ["doctor", "diagnose --out cuts"] {
         for (target, count, hint) in [
             ("missing", 0, "naberius doctor"),
             ("app", 2, "--target serial:41"),
         ] {
-            let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            let output = cli()
                 .current_dir(root.path())
-                .env("PATH", root.path())
+                .env("TEST_SNAPSHOT", &snapshot)
                 .env("XDG_RUNTIME_DIR", root.path())
                 .args(command.split_whitespace())
                 .args(["--target", target, "--json"])
