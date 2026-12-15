@@ -4,7 +4,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{fs::PermissionsExt, process::CommandExt},
     process::{Command, Stdio},
     thread,
@@ -38,7 +38,13 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     }
     let mut monitor = command
         .args([
-            "diagnose", "--target", "app", "--out", "cuts", "--after", after,
+            "diagnose",
+            "--target",
+            "PRIVATE-Mic",
+            "--out",
+            "cuts",
+            "--after",
+            after,
         ])
         .process_group(0)
         .stdin(Stdio::piped())
@@ -49,7 +55,14 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     let batch = |serial: u64| {
         json!([{
             "id": 8, "type": "PipeWire:Interface:Node",
-            "info": {"props": {"node.name": "app", "object.serial": serial}}
+            "info": {"props": {
+                "node.name": "PRIVATE-Mic",
+                "application.name": "PRIVATE-Jane Doe",
+                "application.process.binary": "/home/PRIVATE-user/app",
+                "media.name": "PRIVATE-caption",
+                "token": "PRIVATE-token",
+                "object.serial": serial
+            }}
         }])
     };
     // Empty batches and departing clients can precede the initial registry dump.
@@ -130,11 +143,38 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     assert_eq!(manifest["stats_available"], false);
     assert_eq!(manifest["statistics_reason"], "unsupported");
     let rows = fs::read_to_string(dir.join("cuts/1/events.jsonl")).unwrap();
+    assert!(!manifest.to_string().contains("PRIVATE-"));
+    assert!(!rows.contains("PRIVATE-"));
+    if matches!(stop, Stop::Interrupt) {
+        let output = cli()
+            .args(["report", "cuts/1", "--redact", "--out", "report.zip"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        check_shared_archive(&dir.join("report.zip"));
+    }
     let events: Vec<Value> = rows
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     (code, manifest, events)
+}
+
+fn check_shared_archive(path: &std::path::Path) {
+    let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+    assert_eq!(archive.len(), 3);
+    for name in ["manifest.json", "timeline.csv", "report.md"] {
+        let mut body = String::new();
+        archive
+            .by_name(name)
+            .unwrap()
+            .read_to_string(&mut body)
+            .unwrap();
+        assert!(!body.contains("PRIVATE-"), "{name}");
+        if name == "timeline.csv" {
+            assert!(body.lines().any(|line| line.ends_with(",target")));
+        }
+    }
 }
 
 #[test]
