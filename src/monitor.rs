@@ -182,6 +182,13 @@ fn save(
     Ok(())
 }
 
+fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> {
+    let delta = total.checked_sub(old)?;
+    let busy = delta.checked_sub(idle.checked_sub(prev_idle)?)?;
+    let permille = (u128::from(busy) * 1000).checked_div(u128::from(delta))?;
+    Some(permille as u16)
+}
+
 fn load() -> Option<(u64, u64, u64)> {
     let stat = fs::read_to_string("/proc/stat").ok()?;
     let cpu: Vec<u64> = stat
@@ -311,10 +318,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             let mut r = Record::new(t, Kind::Load, Op::Sample, 0);
             r.interval_ns = Some(t - sampled);
             if let (Some((total, idle, bytes)), Some((old, prev_idle, _))) = (current, previous) {
-                let delta = total.saturating_sub(old);
-                r.cpu_permille = (delta.saturating_sub(idle.saturating_sub(prev_idle)) * 1000)
-                    .checked_div(delta)
-                    .map(|v| v as u16);
+                r.cpu_permille = cpu_permille(old, prev_idle, total, idle);
                 r.memory_bytes = Some(bytes);
             }
             previous = current;
@@ -373,6 +377,18 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpu_samples_distinguish_invalid_deltas_from_idle_and_busy_intervals() {
+        assert_eq!(cpu_permille(100, 50, 110, 49), None);
+        assert_eq!(cpu_permille(100, 50, 110, 61), None);
+        assert_eq!(cpu_permille(100, 50, 99, 51), None);
+        assert_eq!(cpu_permille(100, 50, 100, 50), None);
+        assert_eq!(cpu_permille(100, 50, 110, 60), Some(0));
+        assert_eq!(cpu_permille(100, 50, 110, 50), Some(1000));
+        assert_eq!(cpu_permille(100, 50, 110, 56), Some(400));
+        assert_eq!(cpu_permille(0, 0, u64::MAX, 0), Some(1000));
+    }
 
     #[test]
     fn only_live_sessions_require_disambiguation() {
