@@ -62,7 +62,11 @@ impl Graph {
             let Some(serial) = p["object.serial"].as_u64() else {
                 continue;
             };
-            let mut row = if let Some(old) = self.objects.get(&id).filter(|o| o.serial == serial) {
+            let mut row = if let Some(old) = self
+                .objects
+                .get(&id)
+                .filter(|o| o.serial == serial && o.row.kind == kind)
+            {
                 old.row
             } else {
                 self.next += 1;
@@ -307,6 +311,29 @@ mod tests {
         assert_eq!(rows[0].kind, Kind::Node);
         assert_eq!(rows[1].kind, Kind::Port);
         assert_eq!((rows[1].from, rows[1].to), (None, Some(rows[0].object_id)));
+    }
+
+    #[test]
+    fn an_interface_change_replaces_the_object_even_when_the_serial_matches() {
+        let mut graph = Graph::default();
+        graph.update(vec![node(1), node(2), link(3, 1, 2)]);
+        graph.changes(2, 0, true);
+        let original = graph.identity(1).unwrap();
+
+        graph.update(vec![json!({"id":1,"type":"PipeWire:Interface:Port",
+            "info":{"props":{"object.serial":101,"node.id":2}}})]);
+        assert_eq!(graph.identity(1), None);
+        let changes = graph.changes(2, 1, false);
+        assert!(
+            changes
+                .iter()
+                .any(|r| r.object_id == original && r.op == Op::Remove)
+        );
+        let port = changes.iter().find(|r| r.kind == Kind::Port).unwrap();
+        assert_eq!(port.op, Op::Add);
+        assert_ne!(port.object_id, original);
+        assert_eq!(port.generation, 2);
+        assert_eq!(port.to, graph.identity(2));
     }
 
     #[test]
