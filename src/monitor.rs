@@ -345,7 +345,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     loop {
         let remaining = deadline
             .checked_duration_since(Instant::now())
-            .ok_or_else(|| precondition(mpsc::RecvTimeoutError::Timeout))?;
+            .ok_or_else(|| precondition("Timed out waiting for the initial PipeWire snapshot. Run naberius doctor to check the connection."))?;
         // Check Ctrl+C even when the subscription is silent during startup.
         let received = rx.recv_timeout(remaining.min(Duration::from_millis(50)));
         if interrupted.load(Relaxed) {
@@ -354,7 +354,11 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         let batch = match received {
             Ok(batch) => batch,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(e) => return Err(precondition(e)),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(precondition(
+                    "Could not read the initial snapshot from pw-dump. Run naberius doctor to check the connection.",
+                ));
+            }
         };
         if !batch.is_empty()
             && batch
