@@ -131,7 +131,12 @@ impl Window {
             gap.lost = lost;
             self.events[0] = gap;
         }
-        if self.events.len() < LIMIT {
+        let len = self.events.len();
+        if len < LIMIT {
+            // Near the limit, doubling would reserve space the window cannot use.
+            if len == self.events.capacity() && len > LIMIT / 2 {
+                self.events.reserve_exact(LIMIT - len);
+            }
             self.events.push(event);
         } else {
             let last = self.events.last_mut().unwrap();
@@ -373,6 +378,7 @@ mod tests {
             }
             let w = r.take(12, false).pop().unwrap();
             assert_eq!(w.events.len(), LIMIT);
+            assert_eq!(w.events.capacity(), LIMIT);
             assert_eq!(w.events.iter().filter(|e| e.kind == Kind::Mark).count(), 1);
             assert!(w.events.windows(2).all(|p| p[0].seq < p[1].seq));
             let gaps = w.events.iter().filter(|e| e.kind == Kind::Gap).count();
