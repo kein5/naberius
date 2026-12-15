@@ -54,6 +54,18 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         .read_line(&mut ready)
         .unwrap();
     assert!(ready.starts_with("Ready,"), "{ready}");
+    let assert_mode = |path: &str, expected| {
+        let mode = dir
+            .join(path)
+            .symlink_metadata()
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, expected, "{path}");
+    };
+    assert_mode("naberius", 0o700);
+    assert_mode(&format!("naberius/{}.sock", monitor.id()), 0o600);
+    assert_mode("cuts", 0o700);
     assert!(
         cli()
             .args(["mark", "--event", "dropout"])
@@ -76,6 +88,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         thread::sleep(Duration::from_millis(10));
     }
     let code = monitor.wait().unwrap().code().unwrap();
+    assert_mode("cuts/1", 0o700);
     let manifest: Value =
         serde_json::from_slice(&fs::read(dir.join("cuts/1/manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["stats_available"], false);
