@@ -443,7 +443,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             }
             _ => failed(err),
         })?;
-    eprintln!("Ready, session {session}");
+    crate::diagnostic(format_args!("Ready, session {session}"));
     let mut saved = vec![];
     let mut previous = read_cpu();
     let mut sampled = now();
@@ -496,7 +496,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 ))
             })?;
             saved.push(mark);
-            eprintln!("Saved mark {mark}");
+            crate::diagnostic(format_args!("Saved mark {mark}"));
         }
         if stop {
             let code = if interrupted.load(Relaxed) { 130 } else { 1 };

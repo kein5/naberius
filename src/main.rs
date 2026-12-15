@@ -41,6 +41,12 @@ enum Command {
     Bench(bench::Bench),
 }
 
+// A closed progress pipe must not interrupt saving marks or returning JSON.
+fn diagnostic(message: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{message}");
+}
+
 type Outcome = Result<Value, (u8, String)>;
 fn unavailable() -> Outcome {
     Err((4, "This operation is not available in this build".into()))
@@ -69,7 +75,7 @@ fn main() -> ExitCode {
     let (code, payload) = match result {
         Ok(result) => (0, json!({"schema_version":1,"result":result})),
         Err((code, error)) => {
-            eprintln!("{error}");
+            diagnostic(format_args!("{error}"));
             (code, json!({"schema_version":1,"error":error}))
         }
     };
