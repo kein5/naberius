@@ -297,7 +297,14 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
             json!({"files":files,"excluded":["names","paths","persistent identifiers","absolute timestamps","text","audio","raw properties"]}),
         );
     };
-    let mut temp = tempfile::NamedTempFile::new_in(out.parent().unwrap_or(Path::new(".")))?;
+    let parent = out.parent().unwrap_or(Path::new("."));
+    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| {
+        // The tempfile diagnostic includes the full local staging path.
+        let kind = err.kind();
+        io::Error::new(kind, format!(
+            "Could not create the ZIP ({kind}). Choose a path with --out in an existing directory where you can write."
+        ))
+    })?;
     let mut zip = ZipWriter::new(&mut temp);
     let mut entries = vec![];
     for (name, body) in files {
@@ -864,6 +871,14 @@ mod tests {
         let shared: Value =
             serde_json::from_str(preview["files"]["manifest.json"].as_str().unwrap()).unwrap();
         assert_eq!(shared["statistics_reason"], "unsupported");
+        let missing = root.join("PRIVATE-DIR");
+        let error = run(root, Some(&missing.join("report.zip"))).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        let message = error.to_string();
+        assert!(!message.contains("PRIVATE-DIR"), "{message}");
+        assert!(message.contains("--out") && message.contains("existing directory"));
+        assert!(!missing.exists());
+
         let out = root.join("report.zip");
         fs::write(&out, b"existing report").unwrap();
         let error = run(root, Some(&out)).unwrap_err();
