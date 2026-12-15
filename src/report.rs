@@ -128,8 +128,24 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         ""
     };
+    let (cause, next) = if gaps > 0 {
+        (
+            "Missing observations may hide changes in the audio path.",
+            "Check the gap rows in timeline.csv and repeat the capture if a gap overlaps the event.",
+        )
+    } else if removed > 0 {
+        (
+            "A change in the audio path may have interrupted the connection.",
+            "Compare the removed link endpoints with any new links and default input changes in timeline.csv.",
+        )
+    } else {
+        (
+            "No link removal was recorded in this window. The cause remains unknown.",
+            "Check node states and link states near the mark in timeline.csv.",
+        )
+    };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{coverage}{load_note}\n\n## Possible cause\nAn input change can interrupt a connection.\n\n## Next check\nCompare link endpoints with default input changes in timeline.csv. Repeat with a fixed input.\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{coverage}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         m.gaps
     );
     Ok(BTreeMap::from([
@@ -193,6 +209,36 @@ mod tests {
             drop(events);
             let report = files(root).unwrap();
             assert_eq!(report["report.md"].contains("whole host"), expected);
+        }
+    }
+
+    #[test]
+    fn report_guidance_follows_the_observed_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let removed = Record::new(-2, Kind::Link, Op::Remove, 2);
+        let gap = Record::new(-1, Kind::Gap, Op::Lost, 0);
+        for (rows, gaps, expected) in [
+            (vec![mark], 0, "No link removal was recorded"),
+            (
+                vec![Record::new(-1, Kind::Default, Op::Change, 0), mark],
+                0,
+                "No link removal was recorded",
+            ),
+            (vec![removed, mark], 0, "Compare the removed link"),
+            (vec![removed, gap, mark], 1, "Check the gap rows"),
+        ] {
+            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+                "actual_ns":[-2,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+            for row in rows {
+                writeln!(events, "{}", json!(row)).unwrap();
+            }
+            drop(events);
+            let shared = files(root).unwrap();
+            assert!(shared["report.md"].contains(expected), "{expected}");
         }
     }
 
