@@ -160,8 +160,10 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
         MarkReply::Rejected { error } => Err(precondition(error)),
         MarkReply::Accepted {
             mark_id,
-            requested_ns: [start, end],
-        } if mark_id > 0 && start < 0 && end >= 0 => Ok(json!(reply)),
+            requested_ns,
+        } if mark_id > 0 && crate::inspector::valid_requested_window(requested_ns) => {
+            Ok(json!(reply))
+        }
         _ => Err(invalid()),
     }
 }
@@ -484,11 +486,14 @@ mod tests {
 
     #[test]
     fn mark_requires_an_acknowledgment_with_an_id_and_window() {
-        let accepted = r#"{"mark_id":1,"requested_ns":[-1000000000,0]}"#;
-        assert_eq!(
-            read_mark_reply(accepted.as_bytes()).unwrap(),
-            serde_json::from_str::<Value>(accepted).unwrap()
-        );
+        let minimum = r#"{"mark_id":1,"requested_ns":[-1000000000,0]}"#;
+        let maximum = r#"{"mark_id":1,"requested_ns":[-120000000000,60000000000]}"#;
+        for accepted in [minimum, maximum] {
+            assert_eq!(
+                read_mark_reply(accepted.as_bytes()).unwrap(),
+                serde_json::from_str::<Value>(accepted).unwrap()
+            );
+        }
         assert_eq!(
             read_mark_reply(br#"{"error":"four windows already open"}"#.as_slice()),
             Err(precondition("four windows already open"))
@@ -499,8 +504,11 @@ mod tests {
             r#"{"mark_id":1}"#,
             r#"{"mark_id":0,"requested_ns":[-1000000000,0]}"#,
             r#"{"mark_id":1,"requested_ns":[0,-1]}"#,
+            r#"{"mark_id":1,"requested_ns":[-999999999,0]}"#,
+            r#"{"mark_id":1,"requested_ns":[-120000000001,0]}"#,
+            r#"{"mark_id":1,"requested_ns":[-1000000000,60000000001]}"#,
             r#"{"mark_id":1,"requested_ns":[-1000000000,0],"error":"conflict"}"#,
-            &format!("{accepted:1024}x"),
+            &format!("{minimum:1024}x"),
         ] {
             assert_eq!(
                 read_mark_reply(reply.as_bytes()).unwrap_err().0,
