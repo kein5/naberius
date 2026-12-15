@@ -1,7 +1,7 @@
 use crate::{
     graph::Graph,
     recorder::{Kind, Op, Record, Recorder, Window},
-    report::{Manifest, Stop},
+    report::{Manifest, StatisticsReason, Stop},
 };
 use rustix::{net::sockopt::socket_peercred, process::getuid};
 use serde_json::{Value, json};
@@ -129,6 +129,7 @@ fn save(out: &Path, w: Window, requested: [i64; 2], stop: Stop) -> io::Result<()
         requested_ns: requested,
         actual_ns: [w.start, w.end],
         stats_available: false,
+        statistics_reason: Some(StatisticsReason::Unsupported),
         gaps: w.events.iter().filter(|r| r.kind == Kind::Gap).count() as u64,
         stop,
     };

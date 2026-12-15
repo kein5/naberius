@@ -70,13 +70,15 @@ ERR は由来を付けた増分として扱い、カウンタ減少・世代変�
 {"seq":18,"t_ns":0,"kind":"mark","source":"control","epoch":1,"object_id":9,"generation":1,"event":"dropout"}
 ```
 
+現行の Inspector はドライバー統計を取得しないため、`manifest.json` に `"stats_available": false` と `"statistics_reason": "unsupported"` を記録する。理由のない旧版の記録を共有するときは理由を補わない。
+
 ### 共有用 diagnostic.zip
 
 入力を丸ごと圧縮せず、既知の版から次の三つだけを作る。未知の版や不正な型は拒否する。プレビューと書き出しは同じ生成処理を使う。
 
 | 格納名 | 公開する項目 |
 |---|---|
-| manifest.json | 版、相対範囲、取得可否、欠落数、終了理由コード |
+| manifest.json | 版、相対範囲、取得可否、統計を取得できない理由コード（記録がある場合）、欠落数、終了理由コード |
 | timeline.csv | t_ms、種類、レポート内だけの別名（入力Aなど）、接続先別名、操作、許可した数値と単位、欠測理由コード |
 | report.md | 固定書式で観測事実、原因候補、次の確認、分からないことを分ける |
 

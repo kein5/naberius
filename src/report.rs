@@ -18,12 +18,20 @@ pub enum Stop {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatisticsReason {
+    Unsupported,
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct Manifest {
     pub schema_version: u8,
     pub mark_id: u64,
     pub requested_ns: [i64; 2],
     pub actual_ns: [i64; 2],
     pub stats_available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statistics_reason: Option<StatisticsReason>,
     pub gaps: u64,
     pub stop: Stop,
 }
@@ -39,13 +47,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid diagnostic window");
     let [lo, hi] = m.actual_ns;
     if m.schema_version != 1
+        || (m.stats_available && m.statistics_reason.is_some())
         || !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1])
     {
         return Err(invalid());
     }
     // Only explicit typed fields cross the publication boundary.
-    let manifest = json!({"schema_version":1,"requested_ns":m.requested_ns,"actual_ns":m.actual_ns,
+    let mut manifest = json!({"schema_version":1,"requested_ns":m.requested_ns,"actual_ns":m.actual_ns,
         "stats_available":m.stats_available,"gaps":m.gaps,"stop":m.stop});
+    if let Some(reason) = m.statistics_reason {
+        manifest["statistics_reason"] = json!(reason);
+    }
     let mut aliases = BTreeMap::new();
     let mut timeline = String::from(
         "t_ms,kind,object,from,to,op,lost,state,interval_ns,cpu_permille,memory_bytes\n",
@@ -162,6 +174,7 @@ mod tests {
         let path = root.join("manifest.json");
         let mut m = json!({"schema_version":1,"mark_id":993811,"requested_ns":[-1000000000,0],
             "actual_ns":[-800000000,0],"stats_available":false,"gaps":0,"stop":"complete",
+            "statistics_reason":"unsupported",
             "name":"Jane Doe","path":"/home/Jane","subtitle":"SECRET","token":"TOKEN"});
         fs::write(&path, m.to_string()).unwrap();
         fs::write(root.join("extra.txt"), "SECRET").unwrap();
@@ -184,6 +197,9 @@ mod tests {
         }
         fs::write(root.join("events.jsonl"), &rows).unwrap();
         let preview = run(root, None).unwrap();
+        let shared: Value =
+            serde_json::from_str(preview["files"]["manifest.json"].as_str().unwrap()).unwrap();
+        assert_eq!(shared["statistics_reason"], "unsupported");
         let out = root.join("report.zip");
         run(root, Some(&out)).unwrap();
         assert!(run(root, Some(&out)).is_err());
@@ -209,6 +225,19 @@ mod tests {
         .unwrap();
         assert!(run(root, None).is_err());
         fs::write(root.join("events.jsonl"), rows).unwrap();
+        m["statistics_reason"] = json!("SECRET");
+        fs::write(&path, m.to_string()).unwrap();
+        assert!(run(root, None).is_err());
+        m["statistics_reason"] = json!("unsupported");
+        m["stats_available"] = json!(true);
+        fs::write(&path, m.to_string()).unwrap();
+        assert!(run(root, None).is_err());
+        m["stats_available"] = json!(false);
+        m.as_object_mut().unwrap().remove("statistics_reason");
+        fs::write(&path, m.to_string()).unwrap();
+        let legacy: Value = serde_json::from_str(&files(root).unwrap()["manifest.json"]).unwrap();
+        assert!(legacy.get("statistics_reason").is_none());
+
         for bad in [json!(2), json!("1")] {
             m["schema_version"] = bad;
             fs::write(&path, m.to_string()).unwrap();
