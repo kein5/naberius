@@ -184,8 +184,23 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             r.memory_bytes = None;
         }
         let key = (r.t_ns, r.seq);
-        if !(lo..=hi).contains(&r.t_ns) || last.is_some_and(|p| p >= key) {
-            return Err(invalid());
+        if !(lo..=hi).contains(&r.t_ns) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Event outside the capture window in events.jsonl at line {}. Check t_ns against actual_ns in manifest.json.",
+                    index + 1
+                ),
+            ));
+        }
+        if last.is_some_and(|p| p >= key) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Out-of-order event in events.jsonl at line {}. Expected increasing t_ns or a higher seq at the same t_ns.",
+                    index + 1
+                ),
+            ));
         }
         last = Some(key);
         match (r.kind, r.op) {
@@ -830,7 +845,17 @@ mod tests {
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mut mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         mark.seq = 2;
-        for (time, seq, valid) in [(-1, 3, false), (0, 1, false), (0, 2, false), (0, 3, true)] {
+        let order = Some("Out-of-order event");
+        let range = Some("Event outside the capture window");
+        for (time, seq, error) in [
+            (-2, 3, range),
+            (2, 3, range),
+            (-1, 3, order),
+            (0, 1, order),
+            (0, 2, order),
+            (0, 3, None),
+            (1, 1, None),
+        ] {
             let zip = root.join(format!("{time}-{seq}.zip"));
             let mut change = Record::new(time, Kind::Default, Op::Change, 0);
             change.seq = seq;
@@ -839,13 +864,21 @@ mod tests {
                 format!("{}\n{}\n", json!(mark), json!(change)),
             )
             .unwrap();
-            assert_eq!(run(root, None).is_ok(), valid, "time={time}, seq={seq}");
-            assert_eq!(
-                run(root, Some(&zip)).is_ok(),
-                valid,
-                "time={time}, seq={seq}"
-            );
-            assert_eq!(zip.exists(), valid);
+            for output in [None, Some(zip.as_path())] {
+                let result = run(root, output);
+                if let Some(reason) = error {
+                    let err = result.unwrap_err();
+                    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                    assert!(
+                        err.to_string()
+                            .starts_with(&format!("{reason} in events.jsonl at line 2.")),
+                        "{err}"
+                    );
+                } else {
+                    result.unwrap();
+                }
+            }
+            assert_eq!(zip.exists(), error.is_none());
         }
     }
 
