@@ -22,15 +22,14 @@ enum Stop {
 fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
-    // Feed pw-dump batches through stdin and keep the subscription open.
-    let dump = dir.join("pw-dump");
-    fs::write(&dump, "#!/bin/sh\nexec /bin/cat\n").unwrap();
-    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    // Use a fixed stdin relay so parallel child processes cannot inherit a
+    // writable handle to a freshly created executable (ETXTBSY).
+    let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/monitor");
     let cli = || {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_naberius"));
         cmd.current_dir(dir)
             .env("XDG_RUNTIME_DIR", dir)
-            .env("PATH", dir);
+            .env("PATH", &tools);
         cmd
     };
     let mut command = cli();
