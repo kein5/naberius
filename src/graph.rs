@@ -155,13 +155,35 @@ impl Graph {
                 for (_, node) in self.targets(None) {
                     *counts.entry(node.serial).or_insert(0usize) += 1;
                 }
-                Some(match nodes.iter().find(|(_, node)| counts[&node.serial] == 1) {
-                    Some((_, node)) => format!(
-                        "Multiple matching nodes. Choose one by serial, for example --target serial:{}.",
-                        node.serial
-                    ),
-                    None => "Multiple matching nodes share serial numbers. Run naberius doctor and choose a unique node name.".to_owned(),
-                })
+                Some(
+                    match nodes.iter().find(|(_, node)| counts[&node.serial] == 1) {
+                        Some((_, node)) => format!(
+                            "Multiple matching nodes. Choose one by serial, for example --target serial:{}.",
+                            node.serial
+                        ),
+                        None => {
+                            // Name selectors match both fields, but each node counts only once.
+                            let mut names = BTreeMap::new();
+                            for (_, node) in self.targets(None) {
+                                *names.entry(node.name.as_str()).or_insert(0usize) += 1;
+                                if node.app != node.name {
+                                    *names.entry(node.app.as_str()).or_insert(0) += 1;
+                                }
+                            }
+                            let unique = |name: &str| {
+                                !name.is_empty() && !name.starts_with("serial:") && names[name] == 1
+                            };
+                            let advice = if nodes.iter().any(|(_, node)| unique(&node.name)) {
+                                "Run naberius doctor and choose a unique node name."
+                            } else if nodes.iter().any(|(_, node)| unique(&node.app)) {
+                                "Run naberius doctor and choose a unique application name."
+                            } else {
+                                "Run naberius doctor again when the target can be distinguished by name or serial."
+                            };
+                            format!("Multiple matching nodes share serial numbers. {advice}")
+                        }
+                    },
+                )
             }
             _ => None,
         };
@@ -576,6 +598,61 @@ mod tests {
         let hint = duplicate["hint"].as_str().unwrap();
         assert!(!hint.contains("--target serial:"));
         assert!(hint.contains("naberius doctor"));
+    }
+
+    #[test]
+    fn name_hints_require_a_selector_that_resolves_to_one_candidate() {
+        let node = |id, serial, app, name| {
+            json!({"id":id,"type":"PipeWire:Interface:Node",
+                "info":{"props":{"object.serial":serial,"application.name":app,"node.name":name}}})
+        };
+        for (name, selectable) in [
+            ("", false),
+            ("shared", false),
+            ("other", false),
+            ("serial:99", false),
+            ("unique", true),
+        ] {
+            let mut graph = Graph::default();
+            graph.update(vec![
+                node(1, 41, "shared", name),
+                node(2, 41, "shared", ""),
+                node(3, 99, "other", "other"),
+            ]);
+            let report = graph.doctor(Some("shared"));
+            let hint = report["hint"].as_str().unwrap();
+            assert_eq!(
+                hint.contains("choose a unique node name"),
+                selectable,
+                "{name}: {hint}"
+            );
+            assert!(hint.contains("naberius doctor"));
+            assert_eq!(graph.unique_target(name) == Some(1), selectable);
+        }
+    }
+
+    #[test]
+    fn duplicate_serial_can_still_have_a_unique_application_name() {
+        let mut graph = Graph::default();
+        graph.update(
+            [1, 2]
+                .into_iter()
+                .map(|id| {
+                    json!({
+                        "id":id,"type":"PipeWire:Interface:Node",
+                        "info":{"props":{"object.serial":41,"application.name":format!("app{id}")}}
+                    })
+                })
+                .collect(),
+        );
+        let report = graph.doctor(Some("serial:41"));
+        assert!(
+            report["hint"]
+                .as_str()
+                .unwrap()
+                .contains("unique application name")
+        );
+        assert_eq!(graph.unique_target("app1"), Some(1));
     }
 
     #[test]
