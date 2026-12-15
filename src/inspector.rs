@@ -6,9 +6,9 @@ pub(crate) enum Event {
     Dropout,
 }
 
-const MIN_BEFORE: u8 = 1;
-const MAX_BEFORE: u8 = 120;
-const MAX_AFTER: u8 = 60;
+pub(crate) const MIN_BEFORE: u8 = 1;
+pub(crate) const MAX_BEFORE: u8 = 120;
+pub(crate) const MAX_AFTER: u8 = 60;
 
 pub(crate) fn valid_requested_window([start, end]: [i64; 2]) -> bool {
     let ns = |seconds: u8| i64::from(seconds) * 1_000_000_000;

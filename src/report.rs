@@ -125,13 +125,25 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     };
     let m = read_manifest(open("manifest.json")?)?;
     let [lo, hi] = m.actual_ns;
-    if !crate::inspector::valid_requested_window(m.requested_ns)
-        || (m.stats_available && m.statistics_reason.is_some())
-        || !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1])
-    {
+    if !crate::inspector::valid_requested_window(m.requested_ns) {
+        use crate::inspector::{MAX_AFTER, MAX_BEFORE, MIN_BEFORE};
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "invalid diagnostic window",
+            format!(
+                "Invalid requested_ns in manifest.json. Expected nanosecond offsets spanning {MIN_BEFORE} to {MAX_BEFORE} seconds before the mark and 0 to {MAX_AFTER} seconds after it."
+            ),
+        ));
+    }
+    if m.stats_available && m.statistics_reason.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Inconsistent statistics in manifest.json. Omit statistics_reason when stats_available is true.",
+        ));
+    }
+    if !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1]) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid actual_ns in manifest.json. The recorded range must include zero and stay within requested_ns.",
         ));
     }
     // Only explicit typed fields cross the publication boundary.
@@ -1022,6 +1034,37 @@ mod tests {
             } else {
                 assert!(!zip.exists());
             }
+        }
+    }
+
+    #[test]
+    fn invalid_manifest_identifies_fields_before_reading_events() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let base = json!({"schema_version":1,"mark_id":993811,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"statistics_reason":"unsupported",
+            "gaps":0,"stop":"complete"});
+        for (field, value, hint) in [
+            ("requested_ns", json!([0, 0]), "before"),
+            ("actual_ns", json!([-1000000001, 0]), "requested_ns"),
+            ("actual_ns", json!([0, 1]), "requested_ns"),
+            ("actual_ns", json!([-2, -1]), "zero"),
+            ("stats_available", json!(true), "statistics_reason"),
+        ] {
+            let mut manifest = base.clone();
+            manifest[field] = value;
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            for output in [None, Some(zip.as_path())] {
+                let err = run(root, output).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                let message = err.to_string();
+                for part in ["manifest.json", field, hint] {
+                    assert!(message.contains(part), "{message}");
+                }
+                assert!(!message.contains("993811"));
+            }
+            assert!(!zip.exists());
         }
     }
 
