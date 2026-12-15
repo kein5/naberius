@@ -327,15 +327,20 @@ mod tests {
         assert!(run(root, Some(&out)).is_err());
         let mut zip = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
         assert_eq!(zip.len(), 3);
-        for i in 0..3 {
-            let mut file = zip.by_index(i).unwrap();
+        assert!(zip.comment().is_empty());
+        let fixed_time = zip::DateTime::from_date_and_time(1980, 1, 1, 0, 0, 0).unwrap();
+        for name in ["manifest.json", "report.md", "timeline.csv"] {
+            let mut file = zip.by_name(name).unwrap();
+            assert_eq!(file.last_modified(), Some(fixed_time));
+            assert!(file.comment().is_empty());
+            assert!(file.extra_data().is_none_or(|data| data.is_empty()));
             let mut body = String::new();
             file.read_to_string(&mut body).unwrap();
-            assert_eq!(preview["files"][file.name().unwrap().as_ref()], body);
+            assert_eq!(preview["files"][name], body);
             for secret in ["Jane", "/home", "SECRET", "TOKEN", "993811", "987654"] {
                 assert!(!body.contains(secret));
             }
-            if file.name().unwrap().as_ref() == "timeline.csv" {
+            if name == "timeline.csv" {
                 assert!(body.contains("-800.000000,link,A1,A2,A3,remove"));
                 assert!(body.contains("0.000000,link,A4,A2,A3,add"));
             }
