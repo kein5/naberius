@@ -65,6 +65,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     );
     let mut removed = 0;
     let mut added = 0;
+    let mut removal = None;
+    let mut interval_ns = None;
     let mut marks = 0;
     let mut gaps = 0u64;
     let mut has_host_load = false;
@@ -84,8 +86,23 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Load, _) => has_other_load = true,
             (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
             (Kind::Mark, _) if r.object_id == m.mark_id => return Err(invalid()),
-            (Kind::Link, Op::Remove) => removed += 1,
-            (Kind::Link, Op::Add) => added += 1,
+            (Kind::Link, Op::Remove) => {
+                removed += 1;
+                removal = Some(r);
+            }
+            (Kind::Link, Op::Add) => {
+                added += 1;
+                if let Some(previous) = removal
+                    && previous.epoch == r.epoch
+                    && r.from.is_some()
+                    && r.from == previous.from
+                    && r.to.is_some()
+                    && r.to == previous.to
+                    && r.t_ns > previous.t_ns
+                {
+                    interval_ns = r.t_ns.checked_sub(previous.t_ns);
+                }
+            }
             _ => (),
         }
         let role = match (r.kind, m.target_object_id) {
@@ -116,6 +133,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     if marks != 1 || gaps != m.gaps {
         return Err(invalid());
     }
+    let interval = match (removed, added, gaps, interval_ns) {
+        (1, 1, 0, Some(ns)) => format!(
+            "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms. This measures notification timing only.",
+            ns as f64 / 1e6
+        ),
+        _ => String::new(),
+    };
     let coverage = if m.actual_ns == m.requested_ns {
         String::new()
     } else {
@@ -146,7 +170,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         )
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{coverage}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{coverage}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         m.gaps
     );
     Ok(BTreeMap::from([
@@ -210,6 +234,63 @@ mod tests {
             drop(events);
             let report = files(root).unwrap();
             assert_eq!(report["report.md"].contains("whole host"), expected);
+        }
+    }
+
+    #[test]
+    fn link_interval_requires_one_ordered_pair_with_known_matching_endpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let remove = Record {
+            from: Some(4),
+            to: Some(5),
+            ..Record::new(-800_000_000, Kind::Link, Op::Remove, 2)
+        };
+        let add = Record {
+            t_ns: 1,
+            object_id: 3,
+            op: Op::Add,
+            ..remove
+        };
+        let gap = Record::new(-1, Kind::Gap, Op::Lost, 0);
+        let report = |rows: &[Record]| {
+            let gaps = rows.iter().filter(|r| r.kind == Kind::Gap).count();
+            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
+                "actual_ns":[-800000000,1],"stats_available":false,"gaps":gaps,"stop":"complete"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+            for row in rows {
+                writeln!(events, "{}", json!(row)).unwrap();
+            }
+            drop(events);
+            files(root).unwrap().remove("report.md").unwrap()
+        };
+        assert!(report(&[remove, mark, add]).contains("800.000001 ms"));
+        let other_source = Record {
+            from: Some(6),
+            ..add
+        };
+        let unknown = |r| Record { from: None, ..r };
+        let early_add = Record {
+            op: Op::Add,
+            ..remove
+        };
+        let late_remove = Record {
+            op: Op::Remove,
+            ..add
+        };
+        for rows in [
+            vec![remove, gap, mark, add],
+            vec![remove, mark, other_source],
+            vec![remove, mark, Record { to: Some(6), ..add }],
+            vec![remove, mark, Record { epoch: 2, ..add }],
+            vec![unknown(remove), mark, unknown(add)],
+            vec![early_add, mark, late_remove],
+            vec![remove, Record { t_ns: -1, ..remove }, mark, add],
+            vec![remove, Record { t_ns: -1, ..add }, mark, add],
+        ] {
+            assert!(!report(&rows).contains("observed interval"), "{rows:?}");
         }
     }
 
