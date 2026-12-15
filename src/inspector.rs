@@ -14,6 +14,14 @@ fn seconds(value: &str, min: u8, max: u8) -> Result<u8, String> {
         .ok_or_else(|| format!("expected {min}s..{max}s"))
 }
 
+pub(crate) fn parse_session(value: &str) -> Result<u32, &'static str> {
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|&id| id != 0 && value == id.to_string())
+        .ok_or("expected the numeric session ID printed by diagnose")
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Inspector {
     /// List PipeWire nodes, links and the default input on Linux
@@ -43,8 +51,8 @@ pub(crate) enum Inspector {
         #[arg(long, value_enum)]
         event: Event,
         /// Use the ID printed by diagnose when multiple sessions are running
-        #[arg(long)]
-        session: Option<String>,
+        #[arg(long, value_parser = parse_session)]
+        session: Option<u32>,
     },
     /// Preview or export a redacted report for one saved mark
     Report {
@@ -77,7 +85,7 @@ impl Inspector {
                 out,
             } => crate::monitor::diagnose(target, before, after, out),
             #[cfg(target_os = "linux")]
-            Self::Mark { session, .. } => crate::monitor::mark(session),
+            Self::Mark { session, .. } => crate::monitor::mark(session.map(|id| id.to_string())),
             #[cfg(not(target_os = "linux"))]
             _ => crate::unavailable(),
         }
