@@ -6,6 +6,15 @@ pub(crate) enum Event {
     Dropout,
 }
 
+const MIN_BEFORE: u8 = 1;
+const MAX_BEFORE: u8 = 120;
+const MAX_AFTER: u8 = 60;
+
+pub(crate) fn valid_requested_window([start, end]: [i64; 2]) -> bool {
+    let ns = |seconds: u8| i64::from(seconds) * 1_000_000_000;
+    (-ns(MAX_BEFORE)..=-ns(MIN_BEFORE)).contains(&start) && (0..=ns(MAX_AFTER)).contains(&end)
+}
+
 fn seconds(value: &str, min: u8, max: u8) -> Result<u8, String> {
     value
         .strip_suffix('s')
@@ -28,10 +37,10 @@ pub(crate) enum Inspector {
         #[arg(long, value_parser = crate::parse_target)]
         target: String,
         /// Keep this much history before each mark (1s to 120s)
-        #[arg(long,default_value="30s",value_parser=|s:&str|seconds(s,1,120))]
+        #[arg(long,default_value="30s",value_parser=|s:&str|seconds(s,MIN_BEFORE,MAX_BEFORE))]
         before: u8,
         /// Continue recording after each mark for this long (0s to 60s)
-        #[arg(long,default_value="10s",value_parser=|s:&str|seconds(s,0,60))]
+        #[arg(long,default_value="10s",value_parser=|s:&str|seconds(s,0,MAX_AFTER))]
         after: u8,
         /// Create a new directory with one subdirectory per saved mark
         #[arg(long)]
