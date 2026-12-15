@@ -16,32 +16,47 @@ fn seconds(value: &str, min: u8, max: u8) -> Result<u8, String> {
 
 #[derive(Subcommand)]
 pub(crate) enum Inspector {
+    /// List PipeWire nodes, links and the default input on Linux
     Doctor {
+        /// Filter by application name, node name or serial number (e.g. serial:49)
         #[arg(long, value_parser = crate::parse_target)]
         target: Option<String>,
     },
+    /// Monitor an audio path on Linux until you press Ctrl+C
     Diagnose {
+        /// Select one application or node by name or use a serial from doctor (e.g. serial:49)
         #[arg(long, value_parser = crate::parse_target)]
         target: String,
+        /// Keep this much history before each mark (1s to 120s)
         #[arg(long,default_value="30s",value_parser=|s:&str|seconds(s,1,120))]
         before: u8,
+        /// Continue recording after each mark for this long (0s to 60s)
         #[arg(long,default_value="10s",value_parser=|s:&str|seconds(s,0,60))]
         after: u8,
+        /// Create a new directory with one subdirectory per saved mark
         #[arg(long)]
         out: PathBuf,
     },
+    /// Mark a dropout in a running Linux monitoring session
     Mark {
+        /// Identify the event you noticed
         #[arg(long, value_enum)]
         event: Event,
+        /// Use the ID printed by diagnose when multiple sessions are running
         #[arg(long)]
         session: Option<String>,
     },
+    /// Preview or export a redacted report for one saved mark
     Report {
+        /// Directory for a single mark (e.g. ./cuts/1)
         dir: PathBuf,
+        /// Show the redacted files and excluded categories without writing a ZIP
         #[arg(long,required_unless_present="redact",conflicts_with_all=["redact","out"])]
         preview: bool,
+        /// Write the redacted files to a ZIP using --out
         #[arg(long, requires = "out")]
         redact: bool,
+        /// Choose a new ZIP file path (e.g. diagnostic.zip)
         #[arg(long, requires = "redact")]
         out: Option<PathBuf>,
     },
