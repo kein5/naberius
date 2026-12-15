@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
     fs,
     io::{self, BufRead, BufReader, Seek, Write},
     path::Path,
@@ -140,9 +141,16 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut memory_readings = 0;
     let mut has_other_load = false;
     let mut last = None;
-    let rows = BufReader::new(open("events.jsonl")?);
-    for (index, line) in rows.split(b'\n').enumerate() {
-        let bytes = line?;
+    let mut rows = BufReader::new(open("events.jsonl")?);
+    let mut bytes = Vec::new();
+    for index in 0.. {
+        bytes.clear();
+        if rows.read_until(b'\n', &mut bytes)? == 0 {
+            break;
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+        }
         let line = std::str::from_utf8(&bytes).map_err(|err| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -229,8 +237,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             _ => "",
         };
         let mut name = |id| alias(&mut aliases, r.epoch, id);
-        timeline.push_str(&format!(
-            "{:.6},{},{},{},{},{},{},{},{},{},{},{role}\n",
+        writeln!(
+            timeline,
+            "{:.6},{},{},{},{},{},{},{},{},{},{},{role}",
             r.t_ns as f64 / 1e6,
             json!(r.kind).as_str().unwrap(),
             if matches!(r.kind, Kind::Mark | Kind::Gap | Kind::Load | Kind::Default) {
@@ -246,7 +255,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             r.interval_ns.map(|n| n.to_string()).unwrap_or_default(),
             r.cpu_permille.map(|n| n.to_string()).unwrap_or_default(),
             r.memory_bytes.map(|n| n.to_string()).unwrap_or_default()
-        ));
+        )
+        .expect("writing to a String cannot fail");
     }
     if !mark_ids.contains(&m.mark_id) || gaps != m.gaps {
         return Err(invalid());
