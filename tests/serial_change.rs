@@ -1,17 +1,22 @@
 #![cfg(target_os = "linux")]
 
+use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-#[test]
-fn replaced_target_ends_marked_window_with_a_gap() {
+enum Stop {
+    ReplaceTarget,
+    Interrupt,
+}
+
+fn marked_window(stop: Stop) -> (i32, Value, Vec<Value>) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     // Feed pw-dump batches through stdin and keep the subscription open.
@@ -27,6 +32,7 @@ fn replaced_target_ends_marked_window_with_a_gap() {
     };
     let mut monitor = cli()
         .args(["diagnose", "--target", "app", "--out", "cuts"])
+        .process_group(0)
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -52,26 +58,46 @@ fn replaced_target_ends_marked_window_with_a_gap() {
             .status
             .success()
     );
-    writeln!(input, "{}", batch(42)).unwrap();
+    match stop {
+        Stop::ReplaceTarget => writeln!(input, "{}", batch(42)).unwrap(),
+        Stop::Interrupt => kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap(),
+    }
     let deadline = Instant::now() + Duration::from_secs(5);
     while monitor.try_wait().unwrap().is_none() {
         if Instant::now() >= deadline {
             drop(input);
             monitor.wait().unwrap();
-            panic!("continued monitoring a different serial");
+            panic!("monitor did not stop");
         }
         thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(monitor.wait().unwrap().code(), Some(1));
+    let code = monitor.wait().unwrap().code().unwrap();
     let manifest: Value =
         serde_json::from_slice(&fs::read(dir.join("cuts/1/manifest.json")).unwrap()).unwrap();
-    assert_eq!(manifest["stop"], "disconnected");
-    assert_eq!(manifest["gaps"], 1);
     let rows = fs::read_to_string(dir.join("cuts/1/events.jsonl")).unwrap();
     let events: Vec<Value> = rows
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
+    (code, manifest, events)
+}
+
+#[test]
+fn terminal_interrupt_preserves_the_partial_window_without_a_gap() {
+    let (code, manifest, events) = marked_window(Stop::Interrupt);
+    assert_eq!(code, 130);
+    assert_eq!(manifest["stop"], "interrupted");
+    assert_eq!(manifest["gaps"], 0);
+    assert!(events.iter().any(|r| r["kind"] == "mark"));
+    assert!(!events.iter().any(|r| r["kind"] == "gap"));
+}
+
+#[test]
+fn replaced_target_ends_marked_window_with_a_gap() {
+    let (code, manifest, events) = marked_window(Stop::ReplaceTarget);
+    assert_eq!(code, 1);
+    assert_eq!(manifest["stop"], "disconnected");
+    assert_eq!(manifest["gaps"], 1);
     assert!(
         events
             .iter()

@@ -11,6 +11,7 @@ use std::{
     os::unix::{
         fs::{DirBuilderExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
+        process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -173,6 +174,8 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     let mut child = Monitor(
         Command::new("pw-dump")
             .args(["-m", "-N"])
+            // Let diagnose handle terminal Ctrl+C and reap pw-dump after saving windows.
+            .process_group(0)
             .stdout(Stdio::piped())
             .spawn()
             .map_err(failed)?,
