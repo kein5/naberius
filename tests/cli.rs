@@ -139,3 +139,36 @@ fn missing_monitor_explains_how_to_find_the_session() {
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
     }
 }
+
+#[test]
+fn report_explains_unsupported_capture_versions_before_reading_events() {
+    let dir = tempfile::tempdir().unwrap();
+    for version in [0, 2, 256] {
+        let mut manifest = serde_json::json!({
+            "schema_version": version, "mark_id": 1, "requested_ns": [-1000000000, 0],
+            "actual_ns": [-1, 0], "stats_available": false, "gaps": 0, "stop": "complete"
+        });
+        if version == 2 {
+            manifest = serde_json::json!({"schema_version": 2, "new_field": "PRIVATE"});
+        }
+        std::fs::write(dir.path().join("manifest.json"), manifest.to_string()).unwrap();
+        for args in [vec!["--preview"], vec!["--redact", "--out", "report.zip"]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+                .current_dir(dir.path())
+                .args(["report", ".", "--json"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let error = payload["error"].as_str().unwrap();
+            assert!(
+                error.contains("manifest.json") && error.contains("schema_version 1"),
+                "{error}"
+            );
+            assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+            assert!(!error.contains("PRIVATE"));
+            assert!(!dir.path().join("report.zip").exists());
+        }
+    }
+}

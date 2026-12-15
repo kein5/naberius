@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Seek, Write},
     path::Path,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -58,6 +58,39 @@ fn capture_error(name: &str, offset: usize, err: serde_json::Error) -> io::Error
     )
 }
 
+fn read_manifest(file: fs::File) -> io::Result<Manifest> {
+    let mut input = BufReader::new(file);
+    let unsupported = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Unsupported capture version in manifest.json. This build reads schema_version 1 only.",
+        )
+    };
+    let m: Manifest = match serde_json::from_reader(&mut input) {
+        Ok(manifest) => manifest,
+        Err(err) => {
+            // A newer schema can also change or omit fields required by version 1.
+            #[derive(Deserialize)]
+            struct Header {
+                schema_version: u64,
+            }
+            if err.is_data() {
+                input.rewind()?;
+                if let Ok(header) = serde_json::from_reader::<_, Header>(input)
+                    && header.schema_version != 1
+                {
+                    return Err(unsupported());
+                }
+            }
+            return Err(capture_error("manifest.json", 0, err));
+        }
+    };
+    if m.schema_version != 1 {
+        return Err(unsupported());
+    }
+    Ok(m)
+}
+
 fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let open = |name: &str| {
         fs::File::open(dir.join(name)).map_err(|err| {
@@ -73,12 +106,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
         })
     };
-    let m: Manifest = serde_json::from_reader(open("manifest.json")?)
-        .map_err(|err| capture_error("manifest.json", 0, err))?;
+    let m = read_manifest(open("manifest.json")?)?;
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid diagnostic window");
     let [lo, hi] = m.actual_ns;
-    if m.schema_version != 1
-        || !crate::inspector::valid_requested_window(m.requested_ns)
+    if !crate::inspector::valid_requested_window(m.requested_ns)
         || (m.stats_available && m.statistics_reason.is_some())
         || !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1])
     {
