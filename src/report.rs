@@ -79,6 +79,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     );
     let mut removed = 0;
     let mut added = 0;
+    let mut default_updates = 0;
     let mut removal = None;
     let mut interval_ns = None;
     let mut marks = 0;
@@ -107,6 +108,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         last = Some(key);
         match (r.kind, r.op) {
             (Kind::Gap, _) => gaps += 1,
+            (Kind::Default, Op::Add | Op::Change | Op::Remove) => default_updates += 1,
             (Kind::Load, Op::Sample) if r.source == Source::Host => has_host_load = true,
             (Kind::Load, _) => has_other_load = true,
             (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
@@ -165,6 +167,18 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         ),
         _ => String::new(),
     };
+    let default_note = if default_updates > 0 {
+        let noun = if default_updates == 1 {
+            "update"
+        } else {
+            "updates"
+        };
+        format!(
+            "\n\nThe timeline records {default_updates} {noun} to the default input reference. Default input records alone do not establish which input the application used."
+        )
+    } else {
+        String::new()
+    };
     let coverage = if m.actual_ns == m.requested_ns {
         String::new()
     } else {
@@ -195,7 +209,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         )
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{coverage}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{default_note}{coverage}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         m.gaps
     );
     Ok(BTreeMap::from([
@@ -361,15 +375,33 @@ mod tests {
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         let removed = Record::new(-2, Kind::Link, Op::Remove, 2);
         let gap = Record::new(-1, Kind::Gap, Op::Lost, 0);
-        for (rows, gaps, expected) in [
-            (vec![mark], 0, "No link removal was recorded"),
+        let default = |time, op| Record::new(time, Kind::Default, op, 0);
+        let change = default(-1, Op::Change);
+        let no_removal = "No link removal was recorded";
+        for (rows, gaps, updates, expected) in [
+            (vec![mark], 0, 0, no_removal),
+            (vec![default(-2, Op::Snapshot), mark], 0, 0, no_removal),
+            (vec![change, mark], 0, 1, no_removal),
+            (vec![removed, mark], 0, 0, "Compare the removed link"),
             (
-                vec![Record::new(-1, Kind::Default, Op::Change, 0), mark],
+                vec![default(-2, Op::Add), default(-1, Op::Remove), mark],
                 0,
-                "No link removal was recorded",
+                2,
+                no_removal,
             ),
-            (vec![removed, mark], 0, "Compare the removed link"),
-            (vec![removed, gap, mark], 1, "Check the gap rows"),
+            (
+                vec![removed, change, mark],
+                0,
+                1,
+                "Compare the removed link",
+            ),
+            (vec![removed, gap, mark], 1, 0, "Check the gap rows"),
+            (
+                vec![default(-2, Op::Change), gap, mark],
+                1,
+                1,
+                "Check the gap rows",
+            ),
         ] {
             let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
                 "actual_ns":[-2,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
@@ -380,7 +412,20 @@ mod tests {
             }
             drop(events);
             let shared = files(root).unwrap();
-            assert!(shared["report.md"].contains(expected), "{expected}");
+            let report = &shared["report.md"];
+            assert!(report.contains(expected), "{expected}");
+            let note = "to the default input reference";
+            if updates == 0 {
+                assert!(!report.contains(note));
+            } else {
+                let count = if updates == 1 {
+                    "1 update"
+                } else {
+                    "2 updates"
+                };
+                assert!(report.contains(&format!("{count} {note}.")));
+                assert!(report.contains("do not establish which input"));
+            }
         }
     }
 
