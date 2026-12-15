@@ -480,6 +480,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             recorder.push(r);
         }
         let stop = interrupted.load(Relaxed) || disconnected;
+        let mut save_errors = Vec::new();
         for w in recorder.take(t, stop) {
             // The session may stop after this window's inclusive endpoint.
             let reason = if t > w.mark + requested[1] {
@@ -490,13 +491,19 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 Stop::Interrupted
             };
             let mark = w.id;
-            save(&out, w, identity, requested, reason).map_err(|err| {
-                failed(format!(
-                    "Could not save mark {mark} ({err}). Previously saved marks {saved:?}"
-                ))
-            })?;
+            if let Err(err) = save(&out, w, identity, requested, reason) {
+                // Other windows in this batch have independent destinations.
+                save_errors.push(format!("Could not save mark {mark} ({err})"));
+                continue;
+            }
             saved.push(mark);
             eprintln!("Saved mark {mark}");
+        }
+        if !save_errors.is_empty() {
+            return Err(failed(format!(
+                "{}; saved marks {saved:?}",
+                save_errors.join(". ")
+            )));
         }
         if stop {
             let code = if interrupted.load(Relaxed) { 130 } else { 1 };

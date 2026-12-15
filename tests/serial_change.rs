@@ -97,14 +97,10 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     match stop {
         Stop::SaveConflict => {
             fs::write(dir.join("cuts/2"), "existing").unwrap();
-            assert!(
-                cli()
-                    .args(["mark", "--event", "dropout"])
-                    .output()
-                    .unwrap()
-                    .status
-                    .success()
-            );
+            for _ in 2..=3 {
+                let output = cli().args(["mark", "--event", "dropout"]).output().unwrap();
+                assert!(output.status.success());
+            }
             kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
         }
         Stop::Burst => {
@@ -131,11 +127,15 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         let error = payload["error"].as_str().unwrap();
         assert!(
-            error.contains("save mark 2") && error.contains("saved marks [1]"),
+            error.contains("save mark 2") && error.contains("saved marks [1, 3]"),
             "{error}"
         );
         assert_eq!(fs::read_to_string(dir.join("cuts/2")).unwrap(), "existing");
-        assert_eq!(fs::read_dir(dir.join("cuts")).unwrap().count(), 2);
+        assert_eq!(fs::read_dir(dir.join("cuts")).unwrap().count(), 3);
+        let third: Value =
+            serde_json::from_slice(&fs::read(dir.join("cuts/3/manifest.json")).unwrap()).unwrap();
+        assert_eq!(third["mark_id"], 3);
+        assert_eq!(third["stop"], "interrupted");
     }
     assert_mode("cuts/1", 0o700);
     let manifest: Value =
@@ -229,7 +229,7 @@ fn subscription_loss_does_not_count_batches_as_events() {
 }
 
 #[test]
-fn save_failure_identifies_the_failed_mark_and_preserves_the_first() {
+fn save_failure_preserves_marks_before_and_after_the_conflict() {
     let (code, manifest, _) = marked_window(Stop::SaveConflict, "60s");
     assert_eq!(code, 1);
     assert_eq!(manifest["mark_id"], 1);
