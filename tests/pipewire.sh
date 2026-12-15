@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run after cargo build. The isolated daemon has no session manager or hardware nodes.
-set -eu
+set -euo pipefail
 export XDG_RUNTIME_DIR=$(mktemp -d)
 export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PIPEWIRE_REMOTE=pipewire-0
 pipewire >"$XDG_RUNTIME_DIR/log" 2>&1 &
@@ -25,10 +25,14 @@ pw-link -d mic:capture_MONO app:playback_MONO
 sleep .1
 "$bin" mark --event dropout
 pw-link second:capture_MONO app:playback_MONO
-sleep 1.25
+# A mark directory appears atomically once the whole window has been saved.
+for i in {1..100}; do test -d "$out/1" && break; sleep .05; done
+test -d "$out/1"
 kill -INT "$pid"
 wait "$pid" || test "$?" = 130
 "$bin" report "$out/1" --redact --out "$out/test.zip"
+manifest=$(unzip -p "$out/test.zip" manifest.json)
+[[ $manifest == *'"stop":"complete"'* ]]
 unzip -p "$out/test.zip" timeline.csv | awk -F, '
   $2=="node" { role[$3]=$12 }
   $2=="link" && $6=="remove" && $1<0 { src=$4; dst=$5 }
@@ -65,6 +69,10 @@ test "$status" = 130
 test ! -e "$overlap/5"
 for id in {1..4}; do
   "$bin" report "$overlap/$id" --redact --out "$out/$id.zip"
+  manifest=$(unzip -p "$out/$id.zip" manifest.json)
+  [[ $manifest == *'"stop":"interrupted"'* ]]
+  report=$(unzip -p "$out/$id.zip" report.md)
+  [[ $report == *'Partial window.'* && $report == *'Monitoring was interrupted.'* ]]
   unzip -p "$out/$id.zip" timeline.csv | awk -F, -v id="$id" '
     $2=="mark" {
       count++
