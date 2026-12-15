@@ -262,27 +262,27 @@ fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> 
 }
 
 fn cpu_counters(stat: &str) -> Option<(u64, u64)> {
-    let cpu: Vec<u64> = stat
-        .lines()
-        .next()?
-        .split_whitespace()
-        .skip(1)
-        .take(8)
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
+    let mut fields = stat.lines().next()?.split_whitespace();
+    if fields.next()? != "cpu" {
+        return None;
+    }
+    // Guest time is already included in the first eight counters.
+    let mut cpu = [0u64; 8];
+    for counter in &mut cpu {
+        *counter = fields.next()?.parse().ok()?;
+    }
     let total = cpu.iter().try_fold(0u64, |sum, n| sum.checked_add(*n))?;
-    Some((total, cpu.get(3)?.checked_add(*cpu.get(4)?)?))
+    Some((total, cpu[3].checked_add(cpu[4])?))
 }
 
 fn used_memory(mem: &str) -> Option<u64> {
     let kb = |key: &str| {
-        mem.lines()
-            .find(|s| s.starts_with(key))?
-            .split_whitespace()
-            .nth(1)?
-            .parse::<u64>()
-            .ok()
+        let mut fields = mem
+            .lines()
+            .find_map(|line| line.strip_prefix(key))?
+            .split_whitespace();
+        let value = fields.next()?.parse::<u64>().ok()?;
+        (fields.next()? == "kB").then_some(value)
     };
     kb("MemTotal:")?
         .checked_sub(kb("MemAvailable:")?)?
@@ -520,6 +520,15 @@ mod tests {
                 "{reply}"
             );
         }
+    }
+
+    #[test]
+    fn host_readings_require_aggregate_cpu_and_known_memory_units() {
+        assert_eq!(cpu_counters("cpu0 50 0 0 50 0 0 0 0"), None);
+        assert_eq!(cpu_counters("cpu 50 0 0 50 0"), None);
+        assert_eq!(cpu_counters("cpu  50 0 0 45 5 0 0 1 10 0"), Some((101, 50)));
+        assert_eq!(used_memory("MemTotal: 100 MB\nMemAvailable: 60 kB"), None);
+        assert_eq!(used_memory("MemTotal: 100 kB\nMemAvailable: 60"), None);
     }
 
     #[test]
