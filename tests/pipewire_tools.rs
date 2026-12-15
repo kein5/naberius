@@ -64,3 +64,37 @@ echo '[{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"ap
         }
     }
 }
+
+#[test]
+fn diagnose_explains_an_incomplete_initial_snapshot() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let dump = root.path().join("pw-dump");
+    for script in [
+        "exit 1",
+        "echo '[{\"id\":8,\"info\":null}]'",
+        "echo 'SECRET'",
+    ] {
+        fs::write(&dump, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .current_dir(root.path())
+            .env("PATH", root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .args(["diagnose", "--target", "app", "--out", "cuts", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(
+            error.contains("initial snapshot") && error.contains("naberius doctor"),
+            "{error}"
+        );
+        assert!(!error.contains("SECRET"));
+        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+        assert!(!root.path().join("cuts").exists());
+        assert!(!root.path().join("naberius").exists());
+    }
+}
