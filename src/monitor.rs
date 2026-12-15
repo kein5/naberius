@@ -94,10 +94,10 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
         else {
             continue;
         };
-        let Ok(id) = name.parse::<u32>() else {
+        let Ok(id) = crate::inspector::parse_session(name) else {
             continue;
         };
-        if id == 0 || name != id.to_string() || session.is_some_and(|wanted| wanted != name) {
+        if session.is_some_and(|wanted| wanted != name) {
             continue;
         }
         // A killed monitor leaves its socket behind. Never unlink a path that

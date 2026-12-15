@@ -93,3 +93,24 @@ fn report_identifies_missing_capture_files() {
     .unwrap();
     check_missing("events.jsonl");
 }
+
+#[test]
+fn malformed_session_ids_fail_before_session_discovery() {
+    let root = tempfile::tempdir().unwrap();
+    for id in ["", "0", "01", "+1", "abc", "4294967296"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("XDG_RUNTIME_DIR", root.path())
+            .args(["mark", "--event", "dropout", "--session", id, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{id:?}");
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("--session")
+        );
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(payload["error"], "Invalid arguments");
+        assert!(!root.path().join("naberius").exists());
+    }
+}
