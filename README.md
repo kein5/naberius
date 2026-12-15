@@ -25,7 +25,7 @@
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-176E67">
 </p>
 
-"Your voice just cut out." Mark the moment in Naberius and check what changed on your PC. This Rust CLI follows the audio path through PipeWire without modifying your apps or recording the conversation.
+Naberius follows the audio path through PipeWire, so you can check what changed on your PC when your voice cuts out. This Rust CLI doesn't modify your apps or record the conversation.
 
 > [!NOTE]
 > **Early implementation.** You can try Inspector on Linux today. The banner illustrates the design. Bench accepts commands, but caption measurements are still planned. Unavailable operations exit with status `4`.
