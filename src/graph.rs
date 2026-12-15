@@ -120,7 +120,7 @@ impl Graph {
                     && target.is_none_or(|_| nodes.iter().any(|(id, _)| Some(*id) == o.input))
             })
             .map(|o| {
-                let serial = |id: Option<u64>| self.objects.get(&id?).map(|o| o.serial);
+                let serial = |id: Option<u64>| self.node(id?).map(|o| o.serial);
                 json!({"from":serial(o.output),"to":serial(o.input)})
             })
             .collect();
@@ -142,8 +142,11 @@ impl Graph {
         }
         result
     }
+    fn node(&self, id: u64) -> Option<&Object> {
+        self.objects.get(&id).filter(|o| o.row.kind == Kind::Node)
+    }
     pub fn identity(&self, id: u64) -> Option<u64> {
-        self.objects.get(&id).map(|o| o.row.object_id)
+        self.node(id).map(|o| o.row.object_id)
     }
     pub fn changes(&mut self, target: u64, now: i64, initial: bool) -> Vec<Record> {
         let mut nodes = BTreeSet::from([target]);
@@ -152,6 +155,7 @@ impl Graph {
             for o in self.objects.values() {
                 if let (Some(from), Some(to)) = (o.output, o.input)
                     && nodes.contains(&to)
+                    && self.node(from).is_some()
                 {
                     nodes.insert(from);
                 }
@@ -160,7 +164,7 @@ impl Graph {
                 break;
             }
         }
-        let local = |id: Option<u64>| self.objects.get(&id?).map(|o| o.row.object_id);
+        let local = |id: Option<u64>| self.identity(id?);
         let mut current = BTreeMap::new();
         for (&id, o) in &self.objects {
             let mut r = o.row;
@@ -227,6 +231,53 @@ impl Graph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reused_port_id_cannot_stand_in_for_an_upstream_node() {
+        let mut graph = Graph::default();
+        let node = |id: u64| {
+            json!({"id":id,"type":"PipeWire:Interface:Node",
+            "info":{"props":{"object.serial":id+100}}})
+        };
+        let link = |id: u64, from: u64, to: u64| {
+            json!({"id":id,"type":"PipeWire:Interface:Link",
+            "info":{"output-node-id":from,"input-node-id":to,"props":{"object.serial":id+100}}})
+        };
+        graph.update(vec![
+            node(1),
+            node(2),
+            node(3),
+            link(4, 1, 2),
+            link(5, 2, 3),
+        ]);
+        let initial = graph.changes(3, 0, true);
+        assert_eq!(initial.len(), 5);
+        assert_eq!(graph.doctor(Some("serial:103"))["links"][0]["from"], 102);
+
+        graph.update(vec![
+            json!({"id":2,"info":null}),
+            json!({"id":2,"type":"PipeWire:Interface:Port",
+                "info":{"props":{"object.serial":202,"node.id":3}}}),
+        ]);
+        assert_eq!(
+            graph.doctor(Some("serial:103"))["links"],
+            json!([{"from":null,"to":103}])
+        );
+        let changes = graph.changes(3, 1, false);
+        let changed = changes
+            .iter()
+            .find(|r| r.kind == Kind::Link && r.op == Op::Change)
+            .unwrap();
+        assert_eq!((changed.from, changed.to), (None, graph.identity(3)));
+        assert!(changes.iter().any(|r| r.kind == Kind::Node
+            && r.op == Op::Remove
+            && Some(r.object_id) == graph.identity(1)));
+        assert!(
+            changes
+                .iter()
+                .any(|r| r.kind == Kind::Port && r.op == Op::Add)
+        );
+    }
 
     #[test]
     fn default_input_follows_the_global_property_and_its_owner() {
