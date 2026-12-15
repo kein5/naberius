@@ -36,7 +36,7 @@ Rust 製の単一 CLI を必要な間だけ起動する。Inspector は読み取
 | `bench run SCENARIO --target T --version V --model M --settings-id S --out DIR` | 版、モデル、設定識別子を申告し、手動選択を挟んで実行。結果一式と到達数を返す |
 | `bench compare BASE CURRENT [--vary version]` | 二つの実行ディレクトリを読み、差と比較保留理由を表示。変更軸は version、settings、none の一つ |
 
-終了値は 0 完了、1 入出力などの実行障害、2 指定不正、4 前提不成立または比較保留、130 割り込み。試験完了は製品の合格を意味しない。Ctrl+C で送出・監視を止め、途中結果を明示して解放する。常駐デーモンは設けない。印は `$XDG_RUNTIME_DIR/naberius/<ID>.sock` の Unix ソケットで渡す。親は 0700、ソケットは 0600、接続元 UID と要求の版・列挙値を検査する。
+終了値は 0 完了、1 入出力などの実行障害、2 指定不正、4 前提不成立または比較保留、130 割り込み。試験完了は製品の合格を意味しない。Ctrl+C で送出・監視を止め、途中結果を明示して解放する。常駐デーモンは設けない。印は `$XDG_RUNTIME_DIR/naberius/<ID>.sock` の Unix ソケットで渡す。`XDG_RUNTIME_DIR` には絶対パスを使う。親は 0700、ソケットは 0600、接続元 UID と要求の版・列挙値を検査する。
 
 ## 3. Inspector の記録と共有
 

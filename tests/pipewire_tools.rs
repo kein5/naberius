@@ -25,3 +25,42 @@ fn missing_pw_dump_identifies_the_required_tool() {
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn session_paths_never_fall_back_to_the_working_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let dump = root.path().join("pw-dump");
+    fs::write(&dump, r#"#!/bin/sh
+echo '[{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"app","object.serial":41}}}]'
+"#).unwrap();
+    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    for runtime in ["", ".", "relative"] {
+        for command in ["mark --event dropout", "diagnose --target app --out cuts"] {
+            let work = tempfile::tempdir().unwrap();
+            fs::create_dir(work.path().join("relative")).unwrap();
+            let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+                .current_dir(work.path())
+                .env("PATH", root.path())
+                .env("XDG_RUNTIME_DIR", runtime)
+                .args(command.split_whitespace())
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert!(
+                !work.path().join(runtime).join("naberius").exists(),
+                "{command}, {runtime:?}"
+            );
+            assert!(!work.path().join("cuts").exists());
+            assert_eq!(output.status.code(), Some(1));
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(
+                payload["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("XDG_RUNTIME_DIR")
+            );
+        }
+    }
+}

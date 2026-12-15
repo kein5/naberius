@@ -61,11 +61,14 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
 }
 
 fn directory() -> io::Result<PathBuf> {
-    let path = PathBuf::from(
+    let runtime = PathBuf::from(
         env::var_os("XDG_RUNTIME_DIR")
             .ok_or_else(|| io::Error::other("missing XDG_RUNTIME_DIR"))?,
-    )
-    .join("naberius");
+    );
+    if !runtime.is_absolute() {
+        return Err(io::Error::other("XDG_RUNTIME_DIR must be an absolute path"));
+    }
+    let path = runtime.join("naberius");
     if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&path)
         && e.kind() != io::ErrorKind::AlreadyExists
     {
