@@ -3,7 +3,11 @@
 set -euo pipefail
 export XDG_RUNTIME_DIR=$(mktemp -d)
 export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PIPEWIRE_REMOTE=pipewire-0
-pipewire >"$XDG_RUNTIME_DIR/log" 2>&1 &
+# Provide the default metadata store normally created by a session manager.
+config="$XDG_RUNTIME_DIR/config/pipewire/pipewire.conf.d"
+mkdir -p "$config"
+echo 'context.objects = [ { factory = metadata args = { metadata.name = default } } ]' > "$config/default.conf"
+XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config" pipewire >"$XDG_RUNTIME_DIR/log" 2>&1 &
 server=$!
 cleanup() { kill "$server" 2>/dev/null || true; wait "$server" || true; rm -rf -- "$XDG_RUNTIME_DIR"; }
 trap cleanup EXIT
@@ -16,7 +20,14 @@ node second Audio/Source/Virtual
 bin=${CARGO_TARGET_DIR:-target}/debug/naberius
 out="$XDG_RUNTIME_DIR/cuts"
 pw-link mic:capture_MONO app:playback_MONO
-"$bin" doctor --target app --json
+# Keep the default distinct from the app's link after the switch.
+pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
+check_default() {
+  local snapshot
+  snapshot=$("$bin" doctor --target app --json)
+  [[ $snapshot == *'"default_input":"mic"'* ]] || { echo "Unexpected default input" >&2; return 1; }
+}
+check_default
 "$bin" diagnose --target app --after 1s --out "$out" &
 pid=$!
 for i in {1..100};do test -d "$out" && break; sleep .05;done
@@ -53,6 +64,7 @@ for i in {1..100}; do
   sleep .05
 done
 check_audio_state() {
+  check_default
   local current
   current=$(pw-link -lI)
   [[ $current == "$links" ]] || { echo "PipeWire links changed during monitoring" >&2; return 1; }
