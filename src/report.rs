@@ -83,6 +83,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Load, Op::Sample) if r.source == Source::Host => has_host_load = true,
             (Kind::Load, _) => has_other_load = true,
             (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
+            (Kind::Mark, _) if r.object_id == m.mark_id => return Err(invalid()),
             (Kind::Link, Op::Remove) => removed += 1,
             (Kind::Link, Op::Add) => added += 1,
             _ => (),
@@ -253,6 +254,38 @@ mod tests {
             assert_eq!(run(root, None).is_ok(), gaps == 2);
             assert_eq!(run(root, Some(&zip)).is_ok(), gaps == 2);
             assert_eq!(zip.exists(), gaps == 2);
+        }
+    }
+
+    #[test]
+    fn overlapping_marks_must_not_reuse_the_window_mark_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":2,"requested_ns":[-1000000000,1000000000],
+            "actual_ns":[-1,1],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 2);
+        let zip = root.join("report.zip");
+        for (time, id) in [(-1, 2), (0, 2), (1, 2), (-1, 1), (0, 3), (1, 3)] {
+            let other = Record::new(time, Kind::Mark, Op::Dropout, id);
+            let mut rows = if time < 0 {
+                [other, mark]
+            } else {
+                [mark, other]
+            };
+            rows[1].seq = 1;
+            fs::write(
+                root.join("events.jsonl"),
+                format!("{}\n{}\n", json!(rows[0]), json!(rows[1])),
+            )
+            .unwrap();
+            assert_eq!(run(root, None).is_ok(), id != 2, "time={time}, id={id}");
+            assert_eq!(run(root, Some(&zip)).is_ok(), id != 2);
+            if id != 2 {
+                fs::remove_file(&zip).unwrap();
+            } else {
+                assert!(!zip.exists());
+            }
         }
     }
 
