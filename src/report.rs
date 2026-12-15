@@ -53,6 +53,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed = 0;
     let mut added = 0;
     let mut marks = 0;
+    let mut gaps = 0u64;
     let mut last = None;
     let rows = BufReader::new(fs::File::open(dir.join("events.jsonl"))?);
     for (index, line) in rows.lines().enumerate() {
@@ -63,6 +64,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         }
         last = Some(key);
         match (r.kind, r.op) {
+            (Kind::Gap, _) => gaps += 1,
             (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
             (Kind::Link, Op::Remove) => removed += 1,
             (Kind::Link, Op::Add) => added += 1,
@@ -88,7 +90,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             r.memory_bytes.map(|n| n.to_string()).unwrap_or_default()
         ));
     }
-    if marks != 1 {
+    if marks != 1 || gaps != m.gaps {
         return Err(invalid());
     }
     let report = format!(
@@ -129,6 +131,30 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn gap_count_matches_rows_even_when_the_loss_size_is_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let mut overflow = Record::new(-2, Kind::Gap, Op::Overflow, 0);
+        overflow.lost = Some(42);
+        let lost = Record::new(-1, Kind::Gap, Op::Lost, 0);
+        let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+        for row in [overflow, lost, mark] {
+            writeln!(events, "{}", json!(row)).unwrap();
+        }
+        drop(events);
+        let zip = root.join("report.zip");
+        for gaps in [0, 3, 2] {
+            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+                "actual_ns":[-2,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            assert_eq!(run(root, None).is_ok(), gaps == 2);
+            assert_eq!(run(root, Some(&zip)).is_ok(), gaps == 2);
+            assert_eq!(zip.exists(), gaps == 2);
+        }
+    }
+
     #[test]
     fn preview_matches_zip_and_only_exports_whitelisted_data() {
         let dir = tempfile::tempdir().unwrap();
