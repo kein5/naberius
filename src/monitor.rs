@@ -167,12 +167,22 @@ enum MarkReply {
 
 fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     const LIMIT: u64 = 1024;
+    let unconfirmed = |reason: &str| {
+        failed(format!(
+            "{reason}. The mark may have been accepted. Check for 'Saved mark' in naberius diagnose before retrying."
+        ))
+    };
     let mut bytes = Vec::new();
     reader
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)
-        .map_err(failed)?;
-    let invalid = || failed("Invalid mark reply from the monitoring session");
+        .map_err(|err| match err.kind() {
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
+                unconfirmed("Timed out waiting for the mark reply")
+            }
+            _ => unconfirmed(&format!("Could not read the mark reply ({err})")),
+        })?;
+    let invalid = || unconfirmed("Invalid mark reply from the monitoring session");
     if bytes.len() > LIMIT as usize {
         return Err(invalid());
     }
@@ -576,6 +586,25 @@ mod tests {
                 "{reply}"
             );
         }
+    }
+
+    #[test]
+    fn missing_mark_confirmation_warns_before_retrying() {
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        reader
+            .set_read_timeout(Some(Duration::from_millis(10)))
+            .unwrap();
+        let (code, message) = read_mark_reply(&reader).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(message.contains("Timed out"), "{message}");
+        assert!(message.contains("Saved mark"));
+
+        writer.write_all(br#"{"mark_id":1"#).unwrap();
+        writer.shutdown(std::net::Shutdown::Write).unwrap();
+        let (code, message) = read_mark_reply(reader).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(message.contains("Invalid mark reply"));
+        assert!(message.contains("Saved mark"));
     }
 
     #[test]
