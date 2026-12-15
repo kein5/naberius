@@ -43,21 +43,35 @@ test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 # Keep the switched link intact across a forced exit and a fresh session.
 links=$(pw-link -lI)
 [[ $links == *second:capture_MONO* && $links == *app:playback_MONO* ]]
-check_links() {
+# Exercise both mute states, including the source connected to the target.
+mute_state() {
+  pw-cli enum-params "$1" Props | awk '/Props:mute / { getline; if ($1 == "Bool") print $2 }'
+}
+pw-cli set-param second Props '{ mute: true }' >/dev/null
+for i in {1..100}; do
+  [[ $(mute_state second) == true ]] && break
+  sleep .05
+done
+check_audio_state() {
   local current
   current=$(pw-link -lI)
   [[ $current == "$links" ]] || { echo "PipeWire links changed during monitoring" >&2; return 1; }
+  [[ $(mute_state second) == true && $(mute_state mic) == false ]] || {
+    echo "Unexpected virtual input mute state" >&2
+    return 1
+  }
 }
+check_audio_state
 "$bin" diagnose --target app --out "$out/killed" &
 pid=$!
 for i in {1..100}; do test -d "$out/killed" && break; sleep .05; done
 test -d "$out/killed"
-check_links
+check_audio_state
 kill -KILL "$pid"
 status=0
 wait "$pid" 2>/dev/null || status=$?
 test "$status" = 137
-check_links
+check_audio_state
 
 "$bin" diagnose --target app --out "$out/empty" &
 pid=$!
@@ -66,7 +80,7 @@ test -d "$out/empty"
 kill -INT "$pid"
 wait "$pid" || test "$?" = 130
 test -z "$(ls -A "$out/empty")"
-check_links
+check_audio_state
 
 # Interrupt four overlapping windows while they are still collecting events.
 export LC_ALL=C
@@ -105,4 +119,4 @@ for id in {1..4}; do
     }
     END { exit (bad || count != 4) }'
 done
-check_links
+check_audio_state
