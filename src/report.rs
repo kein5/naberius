@@ -210,7 +210,15 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
         entries.push(json!({"name":name,"bytes":body.len()}));
     }
     zip.finish()?;
-    temp.persist_noclobber(out)?;
+    if let Err(err) = temp.persist_noclobber(out) {
+        if err.error.kind() == io::ErrorKind::AlreadyExists {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "The output already exists. Choose a new ZIP path with --out.",
+            ));
+        }
+        return Err(err.error);
+    }
     Ok(json!({"entries":entries}))
 }
 
@@ -557,8 +565,13 @@ mod tests {
             serde_json::from_str(preview["files"]["manifest.json"].as_str().unwrap()).unwrap();
         assert_eq!(shared["statistics_reason"], "unsupported");
         let out = root.join("report.zip");
+        fs::write(&out, b"existing report").unwrap();
+        let error = run(root, Some(&out)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&out).unwrap(), b"existing report");
+        assert!(error.to_string().contains("--out"));
+        let out = root.join("new-report.zip");
         run(root, Some(&out)).unwrap();
-        assert!(run(root, Some(&out)).is_err());
         let mut zip = zip::ZipArchive::new(fs::File::open(&out).unwrap()).unwrap();
         assert_eq!(zip.len(), 3);
         assert!(zip.comment().is_empty());
