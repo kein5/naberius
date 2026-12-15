@@ -239,7 +239,9 @@ impl Recorder {
         self.expire(now);
         self.marks += 1;
         let start = self.start.max(now - self.before);
-        let mut events = Vec::new();
+        // A full window makes room for its mark by trimming the prefix.
+        let rows = self.baseline.len() + self.history.len() + usize::from(self.overflow.is_some());
+        let mut events = Vec::with_capacity(rows + usize::from(rows < LIMIT));
         if let Some(mut gap) = self.overflow {
             gap.t_ns = start;
             events.push(gap);
@@ -251,7 +253,8 @@ impl Recorder {
                 ..r
             });
         }
-        events.sort_by_key(|r| r.seq);
+        // Sequence numbers are unique, so the snapshots can be sorted in place.
+        events.sort_unstable_by_key(|r| r.seq);
         events.extend(&self.history);
         self.active.push(Window {
             id: self.marks,
@@ -363,6 +366,28 @@ mod tests {
             assert_eq!((w.start, w.end), (-1 - i as i64, 5 - i as i64));
             assert_eq!(w.events[i + 1].t_ns, 0);
         }
+    }
+
+    #[test]
+    fn mark_reserves_space_for_snapshots_history_and_the_mark_together() {
+        let mut recorder = Recorder::new(0, 10, 0);
+        for id in (1..=1024).rev() {
+            recorder.push(Record::new(0, Kind::Node, Op::Add, id));
+        }
+        recorder.push(link(11, Op::Add));
+        recorder.mark(12).unwrap();
+        let window = recorder.take(13, false).pop().unwrap();
+        assert_eq!(window.events.len(), 1026);
+        assert_eq!(window.events.capacity(), window.events.len());
+        assert!(
+            window
+                .events
+                .windows(2)
+                .all(|pair| pair[0].seq < pair[1].seq)
+        );
+        assert_eq!(window.events[1023].op, Op::Snapshot);
+        assert_eq!(window.events[1024].op, Op::Add);
+        assert_eq!(window.events[1025].op, Op::Dropout);
     }
 
     #[test]
