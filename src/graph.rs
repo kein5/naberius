@@ -149,10 +149,20 @@ impl Graph {
             (Some(_), []) => {
                 Some("No matching node. Run naberius doctor to list available nodes.".to_owned())
             }
-            (Some(_), [(_, first), _, ..]) => Some(format!(
-                "Multiple matching nodes. Choose one by serial, for example --target serial:{}.",
-                first.serial
-            )),
+            (Some(_), [_, _, ..]) => {
+                // A serial selector searches all nodes, including other applications.
+                let mut counts = BTreeMap::new();
+                for (_, node) in self.targets(None) {
+                    *counts.entry(node.serial).or_insert(0usize) += 1;
+                }
+                Some(match nodes.iter().find(|(_, node)| counts[&node.serial] == 1) {
+                    Some((_, node)) => format!(
+                        "Multiple matching nodes. Choose one by serial, for example --target serial:{}.",
+                        node.serial
+                    ),
+                    None => "Multiple matching nodes share serial numbers. Run naberius doctor and choose a unique node name.".to_owned(),
+                })
+            }
             _ => None,
         };
         let nodes = nodes
@@ -540,6 +550,32 @@ mod tests {
             .unwrap();
         assert_eq!(snapshot.op, Op::Snapshot);
         assert_eq!((snapshot.from, snapshot.to), (None, graph.identity(9)));
+    }
+
+    #[test]
+    fn serial_hints_must_select_one_node_across_the_whole_graph() {
+        let mut graph = Graph::default();
+        let node = |id, serial, app| {
+            json!({"id":id,"type":"PipeWire:Interface:Node",
+            "info":{"props":{"object.serial":serial,"application.name":app}}})
+        };
+        graph.update(vec![
+            node(1, 41, "app"),
+            node(2, 42, "app"),
+            node(3, 41, "other"),
+        ]);
+        let report = graph.doctor(Some("app"));
+        assert!(
+            report["hint"]
+                .as_str()
+                .unwrap()
+                .contains("--target serial:42")
+        );
+        let duplicate = graph.doctor(Some("serial:41"));
+        assert_eq!(duplicate["nodes"].as_array().unwrap().len(), 2);
+        let hint = duplicate["hint"].as_str().unwrap();
+        assert!(!hint.contains("--target serial:"));
+        assert!(hint.contains("naberius doctor"));
     }
 
     #[test]
