@@ -13,6 +13,7 @@ use std::{
 
 enum Stop {
     ReplaceTarget,
+    Burst,
     Interrupt,
 }
 
@@ -75,9 +76,16 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             .success()
     );
     match stop {
+        Stop::Burst => {
+            // Even if the consumer keeps up until EOF, the lost event count is unknown.
+            if let Err(err) = input.write_all(&b"[{},{}]\n".repeat(4096)) {
+                assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
+            }
+        }
         Stop::ReplaceTarget => writeln!(input, "{}", batch(42)).unwrap(),
         Stop::Interrupt => kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap(),
     }
+    let input = (!matches!(stop, Stop::Burst)).then_some(input);
     let deadline = Instant::now() + Duration::from_secs(5);
     while monitor.try_wait().unwrap().is_none() {
         if Instant::now() >= deadline {
@@ -139,4 +147,15 @@ fn stopping_after_the_window_does_not_change_its_completion_reason() {
         assert!(events.iter().any(|r| r["kind"] == "mark"));
         assert!(!events.iter().any(|r| r["kind"] == "gap"));
     }
+}
+
+#[test]
+fn subscription_loss_does_not_count_batches_as_events() {
+    let (code, manifest, events) = marked_window(Stop::Burst, "10s");
+    assert_eq!(code, 1);
+    assert_eq!(manifest["stop"], "disconnected");
+    assert_eq!(manifest["gaps"], 1);
+    let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
+    assert_eq!(gap["op"], "lost");
+    assert_eq!(gap.get("lost"), Some(&Value::Null));
 }

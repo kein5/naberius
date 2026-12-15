@@ -17,7 +17,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::Relaxed},
         mpsc,
     },
     thread,
@@ -291,15 +291,16 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     );
     let reader = BufReader::new(child.0.stdout.take().unwrap());
     let (tx, rx) = mpsc::sync_channel(32);
-    let lost = Arc::new(AtomicU64::new(0));
-    let count = lost.clone();
+    let overflow = Arc::new(AtomicBool::new(false));
+    let reader_overflow = overflow.clone();
     thread::spawn(move || {
         for batch in serde_json::Deserializer::from_reader(reader).into_iter::<Vec<Value>>() {
             let Ok(items) = batch else { break };
             match tx.try_send(items) {
                 Ok(()) => (),
                 Err(mpsc::TrySendError::Full(_)) => {
-                    count.fetch_add(1, Relaxed);
+                    reader_overflow.store(true, Relaxed);
+                    break;
                 }
                 Err(_) => break,
             }
@@ -373,12 +374,10 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             Err(mpsc::RecvTimeoutError::Disconnected) => disconnected = true,
             Err(_) => (),
         }
-        let dropped = lost.swap(0, Relaxed);
         let t = now();
-        if dropped > 0 || disconnected {
-            let mut gap = Record::new(t, Kind::Gap, Op::Lost, 0);
-            gap.lost = (dropped > 0).then_some(dropped);
-            recorder.push(gap);
+        if disconnected || overflow.load(Relaxed) {
+            // A pw-dump batch can yield zero or many events on the monitored path.
+            recorder.push(Record::new(t, Kind::Gap, Op::Lost, 0));
             disconnected = true;
         }
         if t - sampled >= SECOND {
