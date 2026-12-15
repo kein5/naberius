@@ -76,6 +76,8 @@ fn marked_window(stop: Stop) -> (i32, Value, Vec<Value>) {
     let code = monitor.wait().unwrap().code().unwrap();
     let manifest: Value =
         serde_json::from_slice(&fs::read(dir.join("cuts/1/manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["stats_available"], false);
+    assert_eq!(manifest["statistics_reason"], "unsupported");
     let rows = fs::read_to_string(dir.join("cuts/1/events.jsonl")).unwrap();
     let events: Vec<Value> = rows
         .lines()
