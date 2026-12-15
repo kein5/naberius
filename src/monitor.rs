@@ -189,8 +189,7 @@ fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> 
     Some(permille as u16)
 }
 
-fn load() -> Option<(u64, u64, u64)> {
-    let stat = fs::read_to_string("/proc/stat").ok()?;
+fn cpu_counters(stat: &str) -> Option<(u64, u64)> {
     let cpu: Vec<u64> = stat
         .lines()
         .next()?
@@ -200,7 +199,11 @@ fn load() -> Option<(u64, u64, u64)> {
         .map(str::parse)
         .collect::<Result<_, _>>()
         .ok()?;
-    let mem = fs::read_to_string("/proc/meminfo").ok()?;
+    let total = cpu.iter().try_fold(0u64, |sum, n| sum.checked_add(*n))?;
+    Some((total, cpu.get(3)?.checked_add(*cpu.get(4)?)?))
+}
+
+fn used_memory(mem: &str) -> Option<u64> {
     let kb = |key: &str| {
         mem.lines()
             .find(|s| s.starts_with(key))?
@@ -209,11 +212,30 @@ fn load() -> Option<(u64, u64, u64)> {
             .parse::<u64>()
             .ok()
     };
-    Some((
-        cpu.iter().sum(),
-        cpu.get(3)? + cpu.get(4)?,
-        (kb("MemTotal:")? - kb("MemAvailable:")?) * 1024,
-    ))
+    kb("MemTotal:")?
+        .checked_sub(kb("MemAvailable:")?)?
+        .checked_mul(1024)
+}
+
+fn read_cpu() -> Option<(u64, u64)> {
+    cpu_counters(&fs::read_to_string("/proc/stat").ok()?)
+}
+
+fn load_sample(
+    t: i64,
+    interval: i64,
+    previous: &mut Option<(u64, u64)>,
+    current: Option<(u64, u64)>,
+    memory: Option<u64>,
+) -> Record {
+    let mut row = Record::new(t, Kind::Load, Op::Sample, 0);
+    row.interval_ns = Some(interval);
+    row.memory_bytes = memory;
+    if let (Some((old, prev_idle)), Some((total, idle))) = (*previous, current) {
+        row.cpu_permille = cpu_permille(old, prev_idle, total, idle);
+    }
+    *previous = current;
+    row
 }
 
 pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::Outcome {
@@ -296,7 +318,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         .map_err(failed)?;
     eprintln!("Ready, session {session}");
     let mut saved = vec![];
-    let mut previous = load();
+    let mut previous = read_cpu();
     let mut sampled = now();
     loop {
         let mut disconnected = false;
@@ -323,14 +345,12 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             disconnected = true;
         }
         if t - sampled >= SECOND {
-            let current = load();
-            let mut r = Record::new(t, Kind::Load, Op::Sample, 0);
-            r.interval_ns = Some(t - sampled);
-            if let (Some((total, idle, bytes)), Some((old, prev_idle, _))) = (current, previous) {
-                r.cpu_permille = cpu_permille(old, prev_idle, total, idle);
-                r.memory_bytes = Some(bytes);
-            }
-            previous = current;
+            let current = read_cpu();
+            let memory = fs::read_to_string("/proc/meminfo")
+                .ok()
+                .as_deref()
+                .and_then(used_memory);
+            let r = load_sample(t, t - sampled, &mut previous, current, memory);
             sampled = t;
             recorder.push(r);
         }
@@ -387,6 +407,26 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_host_readings_only_affect_dependent_values() {
+        let memory = used_memory("MemTotal: 100 kB\nMemAvailable: 60 kB");
+        assert_eq!(memory, Some(40960));
+        assert_eq!(used_memory("MemTotal: 10 kB\nMemAvailable: 20 kB"), None);
+        let mut previous = cpu_counters("cpu 50 0 0 50 0 0 0 0");
+        let current = cpu_counters("cpu 56 0 0 54 0 0 0 0");
+        let row = load_sample(10, 10, &mut previous, current, used_memory(""));
+        assert_eq!((row.cpu_permille, row.memory_bytes), (Some(600), None));
+
+        let missing = load_sample(20, 10, &mut previous, cpu_counters(""), memory);
+        let resumed = load_sample(30, 10, &mut previous, Some((130, 60)), memory);
+        for row in [missing, resumed] {
+            assert_eq!((row.cpu_permille, row.memory_bytes), (None, memory));
+            assert_eq!(row.interval_ns, Some(10));
+        }
+        let next = load_sample(40, 10, &mut previous, Some((140, 61)), memory);
+        assert_eq!((next.cpu_permille, next.memory_bytes), (Some(900), memory));
+    }
 
     #[test]
     fn cpu_samples_distinguish_invalid_deltas_from_idle_and_busy_intervals() {
