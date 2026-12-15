@@ -95,7 +95,13 @@ fn read_manifest(file: fs::File) -> io::Result<Manifest> {
 fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let open = |name: &str| {
         fs::File::open(dir.join(name)).map_err(|err| {
-            if err.kind() == io::ErrorKind::NotFound {
+            // Opening a child of a regular file can also return NotFound on Windows.
+            if err.kind() == io::ErrorKind::NotADirectory || dir.is_file() {
+                io::Error::new(
+                    io::ErrorKind::NotADirectory,
+                    "Report requires a directory path for a single saved mark (e.g. ./cuts/1).",
+                )
+            } else if err.kind() == io::ErrorKind::NotFound {
                 io::Error::new(
                     err.kind(),
                     format!(
