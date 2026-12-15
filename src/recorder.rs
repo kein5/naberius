@@ -195,7 +195,12 @@ impl Recorder {
                     if r.op == Op::Remove {
                         self.baseline.remove(&key);
                     } else {
-                        self.baseline.insert(key, r);
+                        let mut state = r;
+                        if state.kind == Kind::Default {
+                            // The previous input belongs only to the change event.
+                            state.from = None;
+                        }
+                        self.baseline.insert(key, state);
                     }
                 }
                 _ => (),
