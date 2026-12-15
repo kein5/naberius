@@ -194,10 +194,23 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         }
     });
     let mut graph = Graph::default();
-    graph.update(
-        rx.recv_timeout(Duration::from_secs(5))
-            .map_err(precondition)?,
-    );
+    // pw-dump can emit removals for departing clients before the initial snapshot.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(|| precondition(mpsc::RecvTimeoutError::Timeout))?;
+        let batch = rx.recv_timeout(remaining).map_err(precondition)?;
+        if !batch.is_empty()
+            && batch
+                .iter()
+                .all(|item| item.get("info") == Some(&Value::Null))
+        {
+            continue;
+        }
+        graph.update(batch);
+        break;
+    }
     let candidates = graph.targets(Some(&target));
     let [(id, _)] = candidates.as_slice() else {
         return Err(precondition(graph.doctor(Some(&target))));

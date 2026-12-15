@@ -38,6 +38,8 @@ fn replaced_target_ends_marked_window_with_a_gap() {
             "info": {"props": {"node.name": "app", "object.serial": serial}}
         }])
     };
+    // A departing client can appear before the initial registry dump on restart.
+    writeln!(input, "{}", json!([{"id":51,"info":null}])).unwrap();
     writeln!(input, "{}", batch(41)).unwrap();
     let mut ready = String::new();
     BufReader::new(monitor.stderr.as_mut().unwrap())
