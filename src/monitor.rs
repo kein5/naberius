@@ -405,18 +405,30 @@ fn cpu_counters(mut stat: impl BufRead) -> Option<(u64, u64)> {
     Some((total, cpu[3].checked_add(cpu[4])?))
 }
 
-fn used_memory(mem: &str) -> Option<u64> {
-    let kb = |key: &str| {
-        let mut fields = mem
-            .lines()
-            .find_map(|line| line.strip_prefix(key))?
-            .split_whitespace();
+fn used_memory(mut input: impl BufRead) -> Option<u64> {
+    let kb = |text: &str| {
+        let mut fields = text.split_whitespace();
         let value = fields.next()?.parse::<u64>().ok()?;
         (fields.next()? == "kB").then_some(value)
     };
-    kb("MemTotal:")?
-        .checked_sub(kb("MemAvailable:")?)?
-        .checked_mul(1024)
+    let (mut total, mut available) = (None, None);
+    let mut line = String::new();
+    while input.read_line(&mut line).ok()? != 0 {
+        if total.is_none()
+            && let Some(value) = line.strip_prefix("MemTotal:")
+        {
+            total = Some(kb(value)?);
+        } else if available.is_none()
+            && let Some(value) = line.strip_prefix("MemAvailable:")
+        {
+            available = Some(kb(value)?);
+        }
+        if let (Some(total), Some(available)) = (total, available) {
+            return total.checked_sub(available)?.checked_mul(1024);
+        }
+        line.clear();
+    }
+    None
 }
 
 fn read_cpu() -> Option<(u64, u64)> {
@@ -564,10 +576,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         }
         if t - sampled >= SECOND {
             let current = read_cpu();
-            let memory = fs::read_to_string("/proc/meminfo")
+            let memory = fs::File::open("/proc/meminfo")
                 .ok()
-                .as_deref()
-                .and_then(used_memory);
+                .and_then(|file| used_memory(BufReader::with_capacity(256, file)));
             let r = load_sample(t, t - sampled, &mut previous, current, memory);
             sampled = t;
             recorder.push(r);
@@ -759,6 +770,19 @@ mod tests {
     }
 
     #[test]
+    fn memory_sampling_stops_after_both_counters_in_either_order() {
+        for input in [
+            "MemTotal: 100 kB\nMemFree: 20 kB\nMemAvailable: 60 kB\nBuffers: 5 kB\n",
+            "MemAvailable: 60 kB\nMemFree: 20 kB\nMemTotal: 100 kB\nBuffers: 5 kB\n",
+        ] {
+            let mut mem = input.as_bytes();
+            assert_eq!(used_memory(&mut mem), Some(40960));
+            assert_eq!(mem, b"Buffers: 5 kB\n");
+        }
+        assert_eq!(used_memory(b"MemTotal: 100 kB".as_slice()), None);
+    }
+
+    #[test]
     fn host_readings_require_aggregate_cpu_and_known_memory_units() {
         assert_eq!(cpu_counters("cpu0 50 0 0 50 0 0 0 0".as_bytes()), None);
         assert_eq!(cpu_counters("cpu 50 0 0 50 0".as_bytes()), None);
@@ -766,18 +790,27 @@ mod tests {
             cpu_counters("cpu  50 0 0 45 5 0 0 1 10 0".as_bytes()),
             Some((101, 50))
         );
-        assert_eq!(used_memory("MemTotal: 100 MB\nMemAvailable: 60 kB"), None);
-        assert_eq!(used_memory("MemTotal: 100 kB\nMemAvailable: 60"), None);
+        assert_eq!(
+            used_memory("MemTotal: 100 MB\nMemAvailable: 60 kB".as_bytes()),
+            None
+        );
+        assert_eq!(
+            used_memory("MemTotal: 100 kB\nMemAvailable: 60".as_bytes()),
+            None
+        );
     }
 
     #[test]
     fn missing_host_readings_only_affect_dependent_values() {
-        let memory = used_memory("MemTotal: 100 kB\nMemAvailable: 60 kB");
+        let memory = used_memory("MemTotal: 100 kB\nMemAvailable: 60 kB".as_bytes());
         assert_eq!(memory, Some(40960));
-        assert_eq!(used_memory("MemTotal: 10 kB\nMemAvailable: 20 kB"), None);
+        assert_eq!(
+            used_memory("MemTotal: 10 kB\nMemAvailable: 20 kB".as_bytes()),
+            None
+        );
         let mut previous = cpu_counters("cpu 50 0 0 50 0 0 0 0".as_bytes());
         let current = cpu_counters("cpu 56 0 0 54 0 0 0 0".as_bytes());
-        let row = load_sample(10, 10, &mut previous, current, used_memory(""));
+        let row = load_sample(10, 10, &mut previous, current, used_memory("".as_bytes()));
         assert_eq!((row.cpu_permille, row.memory_bytes), (Some(600), None));
 
         let missing = load_sample(20, 10, &mut previous, cpu_counters("".as_bytes()), memory);
