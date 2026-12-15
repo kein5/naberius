@@ -9,6 +9,7 @@ pub struct Graph {
     generations: BTreeMap<u64, u64>,
     next: u64,
     default_input: Option<(u64, String)>,
+    visible_default_name: Option<String>,
     visible: BTreeMap<u64, Record>,
 }
 struct Object {
@@ -162,12 +163,18 @@ impl Graph {
             }
             current.insert(r.object_id, r);
         }
-        if let Some((_, name)) = &self.default_input {
+        // Different defaults can both resolve to None. Keep names out of Record.
+        let default_name = self.default_input.as_ref().map(|(_, name)| name.as_str());
+        let default_changed = self.visible_default_name.as_deref() != default_name;
+        if default_changed {
+            self.visible_default_name = default_name.map(str::to_owned);
+        }
+        if let Some(name) = default_name {
             let mut r = Record::new(0, Kind::Default, Op::Add, 0);
             let mut candidates = self
                 .objects
                 .values()
-                .filter(|o| o.row.kind == Kind::Node && !name.is_empty() && &o.name == name);
+                .filter(|o| o.row.kind == Kind::Node && !name.is_empty() && o.name == name);
             if let (Some(node), None) = (candidates.next(), candidates.next()) {
                 r.to = Some(node.row.object_id);
             }
@@ -186,7 +193,7 @@ impl Graph {
         for (id, &row) in &current {
             let mut r = row;
             let op = match self.visible.get(id) {
-                Some(old) if *old == r => continue,
+                Some(old) if *old == r && !(r.kind == Kind::Default && default_changed) => continue,
                 Some(old) => {
                     if r.kind == Kind::Default {
                         r.from = old.to;
@@ -244,6 +251,32 @@ mod tests {
         assert!(graph.doctor(None)["default_input"].is_null());
         graph.update(vec![initial]);
         assert_eq!(graph.changes(8, 5, false)[0].op, Op::Add);
+    }
+
+    #[test]
+    fn unresolved_default_changes_are_recorded_without_names() {
+        let mut graph = Graph::default();
+        let default = |name: &str| {
+            json!({"id":31,"type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":name}}]})
+        };
+        graph.update(vec![default("private-first")]);
+        assert_eq!(graph.changes(8, 0, true)[0].op, Op::Snapshot);
+        graph.update(vec![default("private-second")]);
+        let changes = graph.changes(8, 1, false);
+        assert_eq!(changes.len(), 1);
+        let change = changes[0];
+        assert_eq!((change.kind, change.op), (Kind::Default, Op::Change));
+        assert_eq!((change.from, change.to), (None, None));
+        assert!(!json!(change).to_string().contains("private-"));
+
+        graph.update(vec![default("private-second")]);
+        assert!(graph.changes(8, 2, false).is_empty());
+        graph.update(vec![json!({"id":31,"info":null})]);
+        assert_eq!(graph.changes(8, 3, false)[0].op, Op::Remove);
+        graph.update(vec![default("private-second")]);
+        assert_eq!(graph.changes(8, 4, false)[0].op, Op::Add);
     }
 
     #[test]
