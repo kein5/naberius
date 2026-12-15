@@ -189,3 +189,27 @@ fn diagnose_preserves_existing_outputs_and_explains_how_to_retry() {
         );
     }
 }
+
+#[test]
+fn failed_stdout_writes_are_io_errors() {
+    let root = mock_app_snapshot();
+    for args in ["doctor", "doctor --json", "mark --event invalid --json"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("PATH", root.path())
+            .args(args.split_whitespace())
+            .stdout(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .open("/dev/full")
+                    .unwrap(),
+            )
+            .output()
+            .unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args}: {error}");
+        assert!(
+            error.contains("stdout") && !error.contains("panicked"),
+            "{error}"
+        );
+    }
+}

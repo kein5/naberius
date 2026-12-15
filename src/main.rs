@@ -9,7 +9,10 @@ mod report;
 
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
-use std::process::ExitCode;
+use std::{
+    io::{self, Write},
+    process::ExitCode,
+};
 
 #[derive(Parser)]
 #[command(version, about = "Inspect audio paths and benchmark caption delivery")]
@@ -47,21 +50,32 @@ fn unavailable() -> Outcome {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::try_parse().unwrap_or_else(|err| {
-        // Parsing failed before clap could return the global flag.
-        if err.use_stderr()
-            && std::env::args_os()
-                .skip(1)
-                .take_while(|arg| arg != "--")
-                .any(|arg| arg == "--json")
-        {
-            println!(
-                "{}",
-                json!({"schema_version":1,"error":"Invalid arguments"})
-            );
+    run().unwrap_or_else(|err| {
+        let _ = writeln!(io::stderr(), "Could not write to stdout ({err}).");
+        ExitCode::FAILURE
+    })
+}
+
+fn run() -> io::Result<ExitCode> {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => {
+            // Parsing failed before clap could return the global flag.
+            if err.use_stderr()
+                && std::env::args_os()
+                    .skip(1)
+                    .take_while(|arg| arg != "--")
+                    .any(|arg| arg == "--json")
+            {
+                writeln!(
+                    io::stdout(),
+                    "{}",
+                    json!({"schema_version":1,"error":"Invalid arguments"})
+                )?;
+            }
+            err.exit()
         }
-        err.exit()
-    });
+    };
     let result = match cli.command {
         Command::Inspector(cmd) => cmd.run(),
         Command::Bench(cmd) => cmd.run(),
@@ -73,17 +87,18 @@ fn main() -> ExitCode {
             (code, json!({"schema_version":1,"error":error}))
         }
     };
+    let mut out = io::stdout().lock();
     if cli.json {
-        println!("{payload}");
+        writeln!(out, "{payload}")?;
     } else if code == 0 {
         if let Some(files) = payload["result"]["files"].as_object() {
             for (name, body) in files {
-                println!("--- {name} ---\n{}", body.as_str().unwrap());
+                writeln!(out, "--- {name} ---\n{}", body.as_str().unwrap())?;
             }
-            println!("Excluded {}", payload["result"]["excluded"]);
+            writeln!(out, "Excluded {}", payload["result"]["excluded"])?;
         } else {
-            println!("{:#}", payload["result"]);
+            writeln!(out, "{:#}", payload["result"])?;
         }
     }
-    code.into()
+    Ok(code.into())
 }
