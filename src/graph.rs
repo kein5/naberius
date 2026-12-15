@@ -149,19 +149,22 @@ impl Graph {
         self.node(id).map(|o| o.row.object_id)
     }
     pub fn changes(&mut self, target: u64, now: i64, initial: bool) -> Vec<Record> {
-        let mut nodes = BTreeSet::from([target]);
-        loop {
-            let count = nodes.len();
-            for o in self.objects.values() {
-                if let (Some(from), Some(to)) = (o.output, o.input)
-                    && nodes.contains(&to)
-                    && self.node(from).is_some()
-                {
-                    nodes.insert(from);
-                }
+        // Index incoming edges once, even when link IDs run against traversal order.
+        let mut incoming = BTreeMap::<u64, Vec<u64>>::new();
+        for o in self.objects.values() {
+            if let (Some(from), Some(to)) = (o.output, o.input) {
+                incoming.entry(to).or_default().push(from);
             }
-            if nodes.len() == count {
-                break;
+        }
+        let mut nodes = BTreeSet::from([target]);
+        let mut pending = vec![target];
+        while let Some(to) = pending.pop() {
+            if let Some(sources) = incoming.get(&to) {
+                for &from in sources {
+                    if self.node(from).is_some() && nodes.insert(from) {
+                        pending.push(from);
+                    }
+                }
             }
         }
         let local = |id: Option<u64>| self.identity(id?);
@@ -236,17 +239,49 @@ impl Graph {
 mod tests {
     use super::*;
 
+    fn node(id: u64) -> Value {
+        json!({"id":id,"type":"PipeWire:Interface:Node",
+        "info":{"props":{"object.serial":id+100}}})
+    }
+
+    fn link(id: u64, from: u64, to: u64) -> Value {
+        json!({"id":id,"type":"PipeWire:Interface:Link",
+        "info":{"output-node-id":from,"input-node-id":to,"props":{"object.serial":id+100}}})
+    }
+
+    #[test]
+    fn upstream_walk_handles_cycles_and_excludes_downstream_nodes() {
+        let mut graph = Graph::default();
+        graph.update(vec![
+            node(1),
+            node(2),
+            node(3),
+            node(4),
+            node(5),
+            link(6, 1, 2),
+            link(7, 2, 1),
+            link(8, 2, 3),
+            link(9, 4, 3),
+            link(10, 3, 5),
+        ]);
+        let rows = graph.changes(3, 0, true);
+        assert_eq!(
+            rows.iter().map(|r| r.object_id).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 6, 7, 8, 9]
+        );
+        assert!(graph.changes(3, 1, false).is_empty());
+        graph.update(vec![json!({"id":8,"info":null})]);
+        let removed = graph.changes(3, 2, false);
+        assert!(removed.iter().all(|r| r.op == Op::Remove));
+        assert_eq!(
+            removed.iter().map(|r| r.object_id).collect::<Vec<_>>(),
+            [1, 2, 6, 7, 8]
+        );
+    }
+
     #[test]
     fn a_reused_port_id_cannot_stand_in_for_an_upstream_node() {
         let mut graph = Graph::default();
-        let node = |id: u64| {
-            json!({"id":id,"type":"PipeWire:Interface:Node",
-            "info":{"props":{"object.serial":id+100}}})
-        };
-        let link = |id: u64, from: u64, to: u64| {
-            json!({"id":id,"type":"PipeWire:Interface:Link",
-            "info":{"output-node-id":from,"input-node-id":to,"props":{"object.serial":id+100}}})
-        };
         graph.update(vec![
             node(1),
             node(2),
