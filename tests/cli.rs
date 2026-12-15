@@ -82,6 +82,10 @@ fn report_guides_users_to_a_complete_capture_directory() {
         }
     };
     check_input(".", "Missing manifest.json");
+    let manifest = dir.path().join("manifest.json");
+    std::fs::create_dir(&manifest).unwrap();
+    check_input(".", "manifest.json must be a regular file");
+    std::fs::remove_dir(&manifest).unwrap();
     std::fs::write(
         dir.path().join("manifest.json"),
         serde_json::json!({
@@ -93,6 +97,15 @@ fn report_guides_users_to_a_complete_capture_directory() {
     .unwrap();
     check_input(".", "Missing events.jsonl");
     check_input("manifest.json", "directory path");
+    let events = dir.path().join("events.jsonl");
+    std::fs::create_dir(&events).unwrap();
+    check_input(".", "events.jsonl must be a regular file");
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::remove_dir(&events).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(&events).unwrap();
+        check_input(".", "events.jsonl must be a regular file");
+    }
 }
 
 #[test]

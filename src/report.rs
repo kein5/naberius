@@ -94,7 +94,17 @@ fn read_manifest(file: fs::File) -> io::Result<Manifest> {
 
 fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let open = |name: &str| {
-        fs::File::open(dir.join(name)).map_err(|err| {
+        let path = dir.join(name);
+        // Opening a FIFO can wait indefinitely for a writer.
+        if path.metadata().is_ok_and(|meta| !meta.is_file()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{name} must be a regular file. Use the directory for a single saved mark (e.g. ./cuts/1)."
+                ),
+            ));
+        }
+        fs::File::open(path).map_err(|err| {
             // Opening a child of a regular file can also return NotFound on Windows.
             if err.kind() == io::ErrorKind::NotADirectory || dir.is_file() {
                 io::Error::new(
