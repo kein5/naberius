@@ -64,23 +64,36 @@ fn directory() -> io::Result<PathBuf> {
     Ok(path)
 }
 const REQUEST: &[u8] = b"1 dropout\n";
+fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8, String)> {
+    let mut selected = None;
+    for entry in fs::read_dir(dir).map_err(failed)? {
+        let path = entry.map_err(failed)?.path();
+        if path.extension().is_none_or(|s| s != "sock")
+            || session.is_some_and(|id| path.file_stem() != Some(id.as_ref()))
+        {
+            continue;
+        }
+        // A killed monitor leaves its socket behind. Never unlink a path that
+        // another session could have rebound while we were checking it.
+        match UnixStream::connect(path) {
+            Ok(stream) if selected.is_none() => selected = Some(stream),
+            Ok(_) => return Err(precondition("select one running session with --session")),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(precondition(e)),
+        }
+    }
+    selected.ok_or_else(|| precondition("no matching running session"))
+}
+
 pub fn mark(session: Option<String>) -> crate::Outcome {
-    let dir = directory().map_err(failed)?;
-    let paths: Vec<_> = fs::read_dir(dir)
-        .map_err(failed)?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension().is_some_and(|s| s == "sock")
-                && session
-                    .as_ref()
-                    .is_none_or(|s| p.file_stem() == Some(s.as_ref()))
-        })
-        .collect();
-    let [path] = paths.as_slice() else {
-        return Err(precondition("select one running session with --session"));
-    };
-    let mut stream = UnixStream::connect(path).map_err(precondition)?;
+    let mut stream = connect_session(&directory().map_err(failed)?, session.as_deref())?;
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .map_err(failed)?;
@@ -324,5 +337,39 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             };
             let _ = serde_json::to_writer(&mut stream, &response);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_live_sessions_require_disambiguation() {
+        let dir = tempfile::tempdir().unwrap();
+        let connect = |id| connect_session(dir.path(), id);
+        let stale = dir.path().join("1.sock");
+        drop(UnixListener::bind(&stale).unwrap());
+        assert_eq!(connect(None).unwrap_err().0, 4);
+
+        let live = UnixListener::bind(dir.path().join("2.sock")).unwrap();
+        assert_eq!(connect(Some("1")).unwrap_err().0, 4);
+        let selected = connect(None).unwrap();
+        assert_eq!(
+            selected.peer_addr().unwrap().as_pathname(),
+            live.local_addr().unwrap().as_pathname()
+        );
+        assert!(stale.exists());
+
+        let other = UnixListener::bind(dir.path().join("3.sock")).unwrap();
+        assert_eq!(connect(None).unwrap_err().0, 4);
+        assert_eq!(
+            connect(Some("3"))
+                .unwrap()
+                .peer_addr()
+                .unwrap()
+                .as_pathname(),
+            other.local_addr().unwrap().as_pathname()
+        );
     }
 }
