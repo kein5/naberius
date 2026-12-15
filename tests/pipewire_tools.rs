@@ -106,6 +106,31 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
 }
 
 #[test]
+fn doctor_reports_failed_dump_without_exposing_its_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let dump = root.path().join("pw-dump");
+    fs::write(&dump, "#!/bin/sh\necho SECRET\necho PRIVATE >&2\nexit 17\n").unwrap();
+    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .env("PATH", root.path())
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(
+        error.contains("pw-dump -N") && error.contains("17"),
+        "{error}"
+    );
+    assert!(!stdout.contains("SECRET") && !stdout.contains("PRIVATE"));
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+}
+
+#[test]
 fn doctor_identifies_invalid_snapshots_without_echoing_private_values() {
     use std::os::unix::fs::PermissionsExt;
 

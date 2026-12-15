@@ -49,7 +49,10 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
         .output()
         .map_err(pw_dump_error)?;
     if !output.status.success() {
-        return Err(precondition("PipeWire unavailable"));
+        return Err(precondition(format!(
+            "pw-dump -N failed ({}). Run pw-dump -N in the same session to check the PipeWire connection.",
+            output.status
+        )));
     }
     let mut graph = Graph::default();
     let snapshot = serde_json::from_slice(&output.stdout).map_err(|err| {
