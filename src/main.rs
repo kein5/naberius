@@ -14,6 +14,7 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(version, about = "Inspect audio paths and benchmark caption delivery")]
 struct Cli {
+    /// Print a single versioned JSON object to stdout
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -35,6 +36,7 @@ fn parse_target(value: &str) -> Result<String, &'static str> {
 enum Command {
     #[command(flatten)]
     Inspector(inspector::Inspector),
+    /// Explore planned benchmark commands (currently unavailable)
     #[command(subcommand)]
     Bench(bench::Bench),
 }
