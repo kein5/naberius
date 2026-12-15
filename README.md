@@ -71,7 +71,7 @@ cargo run -- --help
 cargo test
 ```
 
-After `cargo build`, you can also test a switch between two virtual inputs on a separate PipeWire server. The script needs Bash, `pipewire`, `pw-cli`, `pw-link`, `pw-dump`, `awk` and `unzip`.
+After `cargo build`, you can also test a switch between two virtual inputs on a separate PipeWire server. The script needs Bash, `pipewire`, `pw-cli`, `pw-link`, `pw-dump`, `pw-metadata`, `awk` and `unzip`.
 
 ```sh
 bash tests/pipewire.sh
