@@ -191,7 +191,11 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     }
     let reply: MarkReply = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     match reply {
-        MarkReply::Rejected { error } => Err(precondition(error)),
+        MarkReply::Rejected { error }
+            if !error.trim().is_empty() && !error.chars().any(char::is_control) =>
+        {
+            Err(precondition(error))
+        }
         MarkReply::Accepted {
             mark_id,
             requested_ns,
@@ -594,6 +598,18 @@ mod tests {
                 1,
                 "{reply}"
             );
+        }
+    }
+
+    #[test]
+    fn invalid_rejection_reasons_do_not_reach_the_terminal() {
+        for reason in ["", "   ", "bad\nreply", "\u{1b}[31mSECRET"] {
+            let reply = json!({"error":reason}).to_string();
+            let (code, message) = read_mark_reply(reply.as_bytes()).unwrap_err();
+            assert_eq!(code, 1);
+            assert!(message.contains("Invalid mark reply"));
+            assert!(message.contains("before retrying"));
+            assert!(!message.contains("SECRET"));
         }
     }
 
