@@ -1,6 +1,6 @@
 # Naberius 初版の具体設計
 
-2026-12-13・設計案・未実装。対象は Linux / PipeWire の一般ユーザーセッション。最初の検証対象を KDE Plasma 上の ASTAROT 配布版とする。[提案書](naberius-proposal.md)の二用途を優先し、[仕様書草案](naberius-spec-draft.md)の長期構想から必要な部分だけを採る。以下の既定値は検証前の案である。
+2026-12-13・設計案。Linux では Inspector の記録と共有を試せる。Bench の字幕測定は実装予定。対象は Linux / PipeWire の一般ユーザーセッション。最初の検証対象を KDE Plasma 上の ASTAROT 配布版とする。[提案書](naberius-proposal.md)の二用途を優先し、[仕様書草案](naberius-spec-draft.md)の長期構想から必要な部分だけを採る。以下の既定値は検証前の案である。
 
 ## Naming
 
@@ -44,12 +44,12 @@ Rust 製の単一 CLI を必要な間だけ起動する。Inspector は読み取
 
 対象の入力ポートから上流をたどり、関連ノード、ポート、リンクと既定入力の参照を追う。初期列挙と購読の同期が済むまでを準備中とする。追加・削除・状態と既定入力の metadata 変更は通知の受信時刻を記す。既定入力と実リンクは別の系列とする。通知順から物理的な発生順を断定しない。CPU とメモリは仮に 1 秒周期で取得し、実測区間を残す。統計が見えない場合は null と理由を残す。
 
-リングは最大 65,536 件、過去保持は指定した before（1〜120秒）。after は 0〜60秒。固定長レコードの共通項目は `seq, mono_ns, kind, source, epoch, object_id, generation, trial_id?`。ID はセッション内の連番。オブジェクトの再生成時は世代を進める。初版では購読や対象を失った場合、欠落を記録して監視を終了する。再接続時に名前やノード ID が同じでも serial が変わった対象は同一視せず、新しいセッションで監視を始める（2026-12-15、判断セット351）。名前や生のプロパティ辞書は入れない。
+リングは最大 65,536 件、過去保持は指定した before（1〜120秒）。after は 0〜60秒。固定長レコードの共通項目は `seq, t_ns, kind, source, epoch, object_id, generation, op, trial_id?`。ID はセッション内の連番。オブジェクトの再生成時は世代を進める。初版では購読や対象を失った場合、欠落を記録して監視を終了する。再接続時に名前やノード ID が同じでも serial が変わった対象は同一視せず、新しいセッションで監視を始める（2026-12-15、判断セット351）。名前や生のプロパティ辞書は入れない。
 
 | kind | 固有項目 |
 |---|---|
-| snapshot / node / port / link / default | 操作、役割、状態、両端の ID、旧・新の参照。snapshot は複数行で構成 |
-| stats | rate_hz、quantum_frames、ERR の観測元と累積値・差分、待ち時間と処理時間 ns |
+| node / port / link / default | 状態と両端の参照（`from`、`to`）。窓先頭の状態は対象ごとに `op` を `snapshot` として記録する。役割と変更前後の参照の併記は実装予定 |
+| stats（実装予定） | rate_hz、quantum_frames、ERR の観測元と累積値・差分、待ち時間と処理時間 ns |
 | load | 範囲（ホストまたは対象）、観測区間 ns、CPU 使用率、使用メモリ bytes |
 | mark / trial | 印または試行の ID、dropout または試行段階 |
 | gap | 失われた件数、影響区間、理由。件数不明は null |
@@ -60,14 +60,14 @@ ERR は由来を付けた増分として扱い、カウンタ減少・世代変�
 
 受理時刻 m に直前の履歴と窓先頭の状態を固定し、m + after まで追記する。両端を含める。重なる印も別に保存し、同時に保持するのは最大4件、各窓の上限も 65,536 件とする。超過した印には明示的に失敗を返す。起動直後、容量不足、途中終了は要求範囲と実際の範囲を併記する。印がなければ履歴はメモリとともに破棄する。
 
-切り出しは `DIR/<mark_id>/`。所有者だけが読める一時ディレクトリで作り、完成時に名前を変更する。JSON は UTF-8、schema_version は 1。時刻は m を引いた符号付き整数 ns に変換し、同時刻は seq 順とする。
+切り出しは `DIR/<mark_id>/`。所有者だけが読める一時ディレクトリで作り、完成時に名前を変更する。JSON は UTF-8、schema_version は 1。保存時に `t_ns` から印の受理時刻 m を引き、印を 0 とする符号付き整数 ns で表す。同時刻は `seq` 順とする。
 
 - `manifest.json` に版、印、要求・実測範囲、取得能力、欠落数、終了理由を記す。
-- `events.jsonl` に窓先頭の状態と変更を一行一件で保存する。例えば次の二行は接続解除から印までの間隔を表す。
+- `events.jsonl` に窓先頭の状態と変更を一行一件で保存する。次の例では、接続解除の 1.2 秒後に印を受理した。値が `null` の項目は例から省いた。
 
 ```jsonl
 {"seq":17,"t_ns":-1200000000,"kind":"link","source":"registry","epoch":1,"object_id":8,"generation":1,"op":"remove","from":2,"to":5}
-{"seq":18,"t_ns":0,"kind":"mark","source":"control","epoch":1,"object_id":9,"generation":1,"event":"dropout"}
+{"seq":18,"t_ns":0,"kind":"mark","source":"control","epoch":1,"object_id":9,"generation":1,"op":"dropout"}
 ```
 
 ### 共有用 diagnostic.zip
