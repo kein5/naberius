@@ -199,8 +199,12 @@ impl Graph {
             current.insert(0, r);
         }
         let mut events = vec![];
-        for (id, &r) in &self.visible {
+        for (id, row) in &self.visible {
             if !current.contains_key(id) {
+                let mut r = *row;
+                if r.kind == Kind::Default {
+                    r.from = r.to.take();
+                }
                 events.push(Record {
                     t_ns: now,
                     op: Op::Remove,
@@ -366,6 +370,14 @@ mod tests {
         let changes = graph.changes(2, 1, false);
         assert_eq!(changes.len(), 1);
         assert_eq!((changes[0].from, changes[0].to), (None, graph.identity(2)));
+
+        graph.update(vec![json!({"id":31,"info":null})]);
+        let removed = graph.changes(2, 2, false);
+        assert_eq!(removed.len(), 1);
+        let row = removed[0];
+        assert_eq!((row.kind, row.op), (Kind::Default, Op::Remove));
+        assert_eq!((row.from, row.to), (graph.identity(2), None));
+        assert!(graph.changes(2, 3, false).is_empty());
     }
 
     #[test]
