@@ -60,3 +60,36 @@ fn bench_is_gated() {
         1
     );
 }
+
+#[test]
+fn report_identifies_missing_capture_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let zip = dir.path().join("report.zip");
+    let check_missing = |missing: &str| {
+        for args in [vec!["--preview"], vec!["--redact", "--out", "report.zip"]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+                .current_dir(dir.path())
+                .args(["report", ".", "--json"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let error = payload["error"].as_str().unwrap();
+            assert!(error.contains(missing), "{error}");
+            assert!(error.contains("single saved mark"));
+            assert!(!zip.exists());
+        }
+    };
+    check_missing("manifest.json");
+    std::fs::write(
+        dir.path().join("manifest.json"),
+        serde_json::json!({
+            "schema_version":1, "mark_id":1, "requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0], "stats_available":false, "gaps":0, "stop":"complete"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    check_missing("events.jsonl");
+}
