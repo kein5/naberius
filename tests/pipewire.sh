@@ -30,10 +30,11 @@ kill -INT "$pid"
 wait "$pid" || test "$?" = 130
 "$bin" report "$out/1" --redact --out "$out/test.zip"
 unzip -p "$out/test.zip" timeline.csv | awk -F, '
+  $2=="node" { role[$3]=$12 }
   $2=="link" && $6=="remove" && $1<0 { src=$4; dst=$5 }
   $2=="mark" && $1==0 { marked=1 }
-  $2=="link" && $6=="add" && $1>0 && $5==dst && $4!=src { switched=1 }
-  END { exit !(marked && switched) }'
+  $2=="link" && $6=="add" && $1>0 && $5==dst && $4!=src { switched=1; nextsrc=$4 }
+  END { exit !(marked && switched && role[dst]=="target" && role[src]=="upstream" && role[nextsrc]=="upstream") }'
 test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 "$bin" diagnose --target app --out "$out/empty" &
 pid=$!

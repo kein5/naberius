@@ -21,6 +21,7 @@ pub enum Stop {
 pub struct Manifest {
     pub schema_version: u8,
     pub mark_id: u64,
+    pub target_object_id: Option<u64>,
     pub requested_ns: [i64; 2],
     pub actual_ns: [i64; 2],
     pub stats_available: bool,
@@ -48,7 +49,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         "stats_available":m.stats_available,"gaps":m.gaps,"stop":m.stop});
     let mut aliases = BTreeMap::new();
     let mut timeline = String::from(
-        "t_ms,kind,object,from,to,op,lost,state,interval_ns,cpu_permille,memory_bytes\n",
+        "t_ms,kind,object,from,to,op,lost,state,interval_ns,cpu_permille,memory_bytes,role\n",
     );
     let mut removed = 0;
     let mut added = 0;
@@ -70,9 +71,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Link, Op::Add) => added += 1,
             _ => (),
         }
+        let role = match (r.kind, m.target_object_id) {
+            (Kind::Node, Some(id)) if r.object_id == id => "target",
+            (Kind::Node, Some(_)) => "upstream",
+            _ => "",
+        };
         let mut name = |id| alias(&mut aliases, r.epoch, id);
         timeline.push_str(&format!(
-            "{:.6},{},{},{},{},{},{},{},{},{},{}\n",
+            "{:.6},{},{},{},{},{},{},{},{},{},{},{role}\n",
             r.t_ns as f64 / 1e6,
             json!(r.kind).as_str().unwrap(),
             if matches!(r.kind, Kind::Mark | Kind::Gap | Kind::Load | Kind::Default) {
@@ -139,6 +145,42 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn node_roles_do_not_expose_local_ids_or_guess_legacy_roles() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-2,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+        for row in [
+            Record::new(-2, Kind::Node, Op::Snapshot, 987654),
+            Record::new(-1, Kind::Node, Op::Remove, 987655),
+            Record::new(0, Kind::Mark, Op::Dropout, 1),
+        ] {
+            writeln!(events, "{}", json!(row)).unwrap();
+        }
+        drop(events);
+        let path = root.join("manifest.json");
+        fs::write(&path, manifest.to_string()).unwrap();
+        let legacy = files(root).unwrap();
+        assert!(
+            legacy["timeline.csv"]
+                .lines()
+                .skip(1)
+                .all(|line| line.ends_with(','))
+        );
+
+        manifest["target_object_id"] = json!(987655);
+        fs::write(&path, manifest.to_string()).unwrap();
+        let shared = files(root).unwrap();
+        let roles: Vec<_> = shared["timeline.csv"]
+            .lines()
+            .map(|line| line.rsplit(',').next().unwrap())
+            .collect();
+        assert_eq!(roles, ["role", "upstream", "target", ""]);
+        assert!(shared.values().all(|body| !body.contains("98765")));
+    }
+
     #[test]
     fn gap_count_matches_rows_even_when_the_loss_size_is_unknown() {
         let dir = tempfile::tempdir().unwrap();

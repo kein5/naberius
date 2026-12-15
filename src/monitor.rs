@@ -141,13 +141,20 @@ impl Drop for Monitor {
     }
 }
 
-fn save(out: &Path, w: Window, requested: [i64; 2], stop: Stop) -> io::Result<()> {
+fn save(
+    out: &Path,
+    w: Window,
+    target_object_id: Option<u64>,
+    requested: [i64; 2],
+    stop: Stop,
+) -> io::Result<()> {
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(out)?;
     let manifest = Manifest {
         schema_version: 1,
         mark_id: w.id,
+        target_object_id,
         requested_ns: requested,
         actual_ns: [w.start, w.end],
         stats_available: false,
@@ -323,7 +330,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 Stop::Complete
             };
             let mark = w.id;
-            save(&out, w, requested, reason).map_err(failed)?;
+            save(&out, w, identity, requested, reason).map_err(failed)?;
             saved.push(mark);
             eprintln!("Saved mark {mark}");
         }
