@@ -208,6 +208,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         String::new()
     };
+    let stop_note = match m.stop {
+        Stop::Complete => "",
+        Stop::Interrupted => "\n\nMonitoring was interrupted.",
+        Stop::Disconnected => "\n\nMonitoring was lost.",
+    };
     let coverage = if m.actual_ns == m.requested_ns {
         String::new()
     } else {
@@ -240,7 +245,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         )
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{default_note}{coverage}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         m.gaps
     );
     Ok(BTreeMap::from([
@@ -657,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn partial_window_is_visible_even_without_gaps() {
+    fn window_coverage_and_stop_reason_are_independent() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
@@ -675,12 +680,21 @@ mod tests {
             ),
             ([0, 0], "disconnected", "Recorded 0 to 0 ms."),
             ([-1_000_000_000, 100_000_000], "complete", ""),
+            ([-1_000_000_000, 100_000_000], "interrupted", ""),
         ] {
             let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,100000000],
                 "actual_ns":actual,"stats_available":false,"gaps":0,"stop":stop});
             fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
             let files = files(root).unwrap();
             let report = &files["report.md"];
+            assert_eq!(
+                report.contains("Monitoring was interrupted."),
+                stop == "interrupted"
+            );
+            assert_eq!(
+                report.contains("Monitoring was lost."),
+                stop == "disconnected"
+            );
             assert_eq!(report.contains("Partial window"), !expected.is_empty());
             if !expected.is_empty() {
                 assert!(report.contains("Requested -1000 to 100 ms."));
