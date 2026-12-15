@@ -2,6 +2,10 @@
 
 2026-12-13・設計案・未実装。対象は Linux / PipeWire の一般ユーザーセッション。最初の検証対象を KDE Plasma 上の ASTAROT 配布版とする。[提案書](naberius-proposal.md)の二用途を優先し、[仕様書草案](naberius-spec-draft.md)の長期構想から必要な部分だけを採る。以下の既定値は検証前の案である。
 
+## Naming
+
+Naberius is a recursive acronym for **Naberius's Analysis of Broken Endpoints, Routing Incidents and Unexpected Silences**.
+
 ## 1. 二つの入口と五つの役割
 
 Rust 製の単一 CLI を必要な間だけ起動する。Inspector は読み取り専用。Bench は同じ記録器に試行の境界を渡すので、遅かった試行とリンク変化を同じ時間軸で調べられる。
