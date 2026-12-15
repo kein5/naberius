@@ -74,7 +74,18 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut last = None;
     let rows = BufReader::new(fs::File::open(dir.join("events.jsonl"))?);
     for (index, line) in rows.lines().enumerate() {
-        let r: Record = serde_json::from_str(&line?)?;
+        let mut r: Record = serde_json::from_str(&line?)?;
+        // Legacy overflow rows may still carry fields from the displaced event.
+        if r.kind == Kind::Gap {
+            r.from = None;
+            r.to = None;
+            r.state = None;
+        }
+        if (r.kind, r.op) != (Kind::Load, Op::Sample) {
+            r.interval_ns = None;
+            r.cpu_permille = None;
+            r.memory_bytes = None;
+        }
         let key = (r.t_ns, r.seq);
         if index >= 65536 || !(lo..=hi).contains(&r.t_ns) || last.is_some_and(|p| p >= key) {
             return Err(invalid());
@@ -207,6 +218,41 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn legacy_gaps_do_not_publish_displaced_event_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-2,0],"stats_available":false,"gaps":1,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut sample = Record::new(-2, Kind::Load, Op::Sample, 0);
+        sample.interval_ns = Some(1000000000);
+        sample.cpu_permille = Some(250);
+        sample.memory_bytes = Some(4096);
+        // Older overflow rows could retain fields from a displaced sample.
+        let gap = Record {
+            t_ns: -1,
+            kind: Kind::Gap,
+            op: Op::Overflow,
+            source: Source::Control,
+            from: Some(20),
+            to: Some(21),
+            state: Some(crate::recorder::State::Active),
+            lost: Some(2),
+            ..sample
+        };
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        fs::write(
+            root.join("events.jsonl"),
+            format!("{}\n{}\n{}\n", json!(sample), json!(gap), json!(mark)),
+        )
+        .unwrap();
+        let shared = files(root).unwrap();
+        let mut rows = shared["timeline.csv"].lines().skip(1);
+        assert!(rows.next().unwrap().ends_with(",1000000000,250,4096,"));
+        assert!(rows.next().unwrap().ends_with(",gap,,,,overflow,2,,,,,"));
+    }
+
     #[test]
     fn host_load_note_requires_unambiguous_samples() {
         let dir = tempfile::tempdir().unwrap();
