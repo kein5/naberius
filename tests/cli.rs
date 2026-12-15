@@ -137,6 +137,7 @@ fn missing_monitor_explains_how_to_find_the_session() {
             "{error}"
         );
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+        assert!(!runtime.path().join("naberius").exists());
     }
 }
 
@@ -171,4 +172,34 @@ fn report_explains_unsupported_capture_versions_before_reading_events() {
             assert!(!dir.path().join("report.zip").exists());
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn mark_distinguishes_invalid_runtime_paths_from_idle_sessions() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = root.path().join("runtime");
+    let mark = || {
+        Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .args(["mark", "--event", "dropout"])
+            .output()
+            .unwrap()
+    };
+    let missing = mark();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(
+        String::from_utf8(missing.stderr)
+            .unwrap()
+            .contains("XDG_RUNTIME_DIR")
+    );
+    std::fs::create_dir(&runtime).unwrap();
+    std::os::unix::fs::symlink(root.path(), runtime.join("naberius")).unwrap();
+    let unsafe_dir = mark();
+    assert_eq!(unsafe_dir.status.code(), Some(1));
+    assert!(
+        String::from_utf8(unsafe_dir.stderr)
+            .unwrap()
+            .contains("unsafe session directory")
+    );
 }
