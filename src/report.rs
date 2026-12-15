@@ -101,6 +101,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut interval_ns = None;
     let mut marks = 0;
     let mut gaps = 0u64;
+    // At most 65,536 rows can contribute a u64 count each.
+    let mut lost_events = Some(0u128);
     let mut host_samples = 0;
     let mut cpu_readings = 0;
     let mut memory_readings = 0;
@@ -127,7 +129,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         }
         last = Some(key);
         match (r.kind, r.op) {
-            (Kind::Gap, _) => gaps += 1,
+            (Kind::Gap, _) => {
+                gaps += 1;
+                lost_events = lost_events.and_then(|total| Some(total + u128::from(r.lost?)));
+            }
             (Kind::Default, Op::Add | Op::Change | Op::Remove) => default_updates += 1,
             (Kind::Load, Op::Sample) if r.source == Source::Host => {
                 host_samples += 1;
@@ -185,6 +190,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         return Err(invalid());
     }
     let interval = match (removed, added, gaps, interval_ns) {
+        (_, _, 1.., _) => {
+            let total = lost_events.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+            format!(
+                "\n\nThe total number of lost events is {total}. Gaps prevent a reliable link interval estimate."
+            )
+        }
         (1, 1, 0, Some(ns)) => format!(
             "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms. This measures notification timing only.",
             ns as f64 / 1e6
@@ -390,7 +401,9 @@ mod tests {
             drop(events);
             files(root).unwrap().remove("report.md").unwrap()
         };
-        assert!(report(&[remove, mark, add]).contains("800.000001 ms"));
+        let complete = report(&[remove, mark, add]);
+        assert!(complete.contains("800.000001 ms"));
+        assert!(!complete.contains("lost events"));
         let other_source = Record {
             from: Some(6),
             ..add
@@ -513,6 +526,31 @@ mod tests {
             .collect();
         assert_eq!(roles, ["role", "upstream", "target", ""]);
         assert!(shared.values().all(|body| !body.contains("98765")));
+    }
+
+    #[test]
+    fn report_totals_lost_events_only_when_all_counts_are_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-2,0],"stats_available":false,"gaps":2,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut first = Record::new(-2, Kind::Gap, Op::Overflow, 0);
+        first.lost = Some(42);
+        let mut second = Record::new(-1, Kind::Gap, Op::Overflow, 0);
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (count, expected) in [
+            (None, "unknown"),
+            (Some(3), "45"),
+            (Some(u64::MAX), "18446744073709551657"),
+        ] {
+            second.lost = count;
+            let rows = format!("{}\n{}\n{}\n", json!(first), json!(second), json!(mark));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert!(report.contains("2 gaps"));
+            assert!(report.contains(&format!("The total number of lost events is {expected}.")));
+        }
     }
 
     #[test]
