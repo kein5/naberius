@@ -30,10 +30,24 @@ fn failed(e: impl std::fmt::Display) -> (u8, String) {
 fn precondition(e: impl std::fmt::Display) -> (u8, String) {
     (4, e.to_string())
 }
+
+fn pw_dump_error(err: io::Error) -> (u8, String) {
+    if err.kind() == io::ErrorKind::NotFound {
+        failed(
+            "Could not start pw-dump. Install the PipeWire command-line tools and check your PATH.",
+        )
+    } else {
+        failed(format!("pw-dump: {err}"))
+    }
+}
+
 const SECOND: i64 = 1_000_000_000;
 
 pub fn doctor(target: Option<&str>) -> crate::Outcome {
-    let output = Command::new("pw-dump").arg("-N").output().map_err(failed)?;
+    let output = Command::new("pw-dump")
+        .arg("-N")
+        .output()
+        .map_err(pw_dump_error)?;
     if !output.status.success() {
         return Err(precondition("PipeWire unavailable"));
     }
@@ -273,7 +287,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             .process_group(0)
             .stdout(Stdio::piped())
             .spawn()
-            .map_err(failed)?,
+            .map_err(pw_dump_error)?,
     );
     let reader = BufReader::new(child.0.stdout.take().unwrap());
     let (tx, rx) = mpsc::sync_channel(32);
