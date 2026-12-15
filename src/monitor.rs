@@ -448,7 +448,11 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 Stop::Interrupted
             };
             let mark = w.id;
-            save(&out, w, identity, requested, reason).map_err(failed)?;
+            save(&out, w, identity, requested, reason).map_err(|err| {
+                failed(format!(
+                    "Could not save mark {mark} ({err}). Previously saved marks {saved:?}"
+                ))
+            })?;
             saved.push(mark);
             eprintln!("Saved mark {mark}");
         }

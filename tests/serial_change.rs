@@ -12,6 +12,7 @@ use std::{
 };
 
 enum Stop {
+    SaveConflict,
     ReplaceTarget,
     Burst,
     Interrupt,
@@ -31,7 +32,11 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             .env("PATH", dir);
         cmd
     };
-    let mut monitor = cli()
+    let mut command = cli();
+    if matches!(stop, Stop::SaveConflict) {
+        command.arg("--json").stdout(Stdio::piped());
+    }
+    let mut monitor = command
         .args([
             "diagnose", "--target", "app", "--out", "cuts", "--after", after,
         ])
@@ -76,6 +81,18 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             .success()
     );
     match stop {
+        Stop::SaveConflict => {
+            fs::write(dir.join("cuts/2"), "existing").unwrap();
+            assert!(
+                cli()
+                    .args(["mark", "--event", "dropout"])
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            );
+            kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
+        }
         Stop::Burst => {
             // Even if the consumer keeps up until EOF, the lost event count is unknown.
             if let Err(err) = input.write_all(&b"[{},{}]\n".repeat(4096)) {
@@ -96,6 +113,16 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         thread::sleep(Duration::from_millis(10));
     }
     let code = monitor.wait().unwrap().code().unwrap();
+    if matches!(stop, Stop::SaveConflict) {
+        let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(
+            error.contains("save mark 2") && error.contains("saved marks [1]"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(dir.join("cuts/2")).unwrap(), "existing");
+        assert_eq!(fs::read_dir(dir.join("cuts")).unwrap().count(), 2);
+    }
     assert_mode("cuts/1", 0o700);
     let manifest: Value =
         serde_json::from_slice(&fs::read(dir.join("cuts/1/manifest.json")).unwrap()).unwrap();
@@ -158,4 +185,11 @@ fn subscription_loss_does_not_count_batches_as_events() {
     let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
     assert_eq!(gap["op"], "lost");
     assert_eq!(gap.get("lost"), Some(&Value::Null));
+}
+
+#[test]
+fn save_failure_identifies_the_failed_mark_and_preserves_the_first() {
+    let (code, manifest, _) = marked_window(Stop::SaveConflict, "60s");
+    assert_eq!(code, 1);
+    assert_eq!(manifest["mark_id"], 1);
 }
