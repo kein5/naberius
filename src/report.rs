@@ -183,9 +183,18 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         }
         last = Some(key);
         match (r.kind, r.op) {
-            (Kind::Gap, _) => {
+            (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
                 lost_events = lost_events.and_then(|total| Some(total + u128::from(r.lost?)));
+            }
+            (Kind::Gap, _) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Invalid gap reason in events.jsonl at line {}. Expected lost or overflow.",
+                        index + 1
+                    ),
+                ));
             }
             (Kind::Default, Op::Add | Op::Change | Op::Remove) => default_updates += 1,
             (Kind::Load, Op::Sample) if r.source == Source::Host => {
@@ -721,6 +730,28 @@ mod tests {
             let report = &files(root).unwrap()["report.md"];
             assert!(report.contains("2 gaps"));
             assert!(report.contains(&format!("The total number of lost events is {expected}.")));
+        }
+    }
+
+    #[test]
+    fn report_rejects_unrelated_operations_on_gap_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":1,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let zip = root.join("report.zip");
+        for op in [Op::Add, Op::Dropout, Op::Sample] {
+            let gap = Record::new(-1, Kind::Gap, op, 0);
+            let rows = format!("{}\n{}\n", json!(gap), json!(mark));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            for out in [None, Some(zip.as_path())] {
+                let err = run(root, out).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert!(err.to_string().contains("events.jsonl at line 1"));
+            }
+            assert!(!zip.exists());
         }
     }
 
