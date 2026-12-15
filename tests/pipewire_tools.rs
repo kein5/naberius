@@ -79,6 +79,7 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
     for script in [
         "exit 1",
         "echo '[]'",
+        r#"echo '[{},null,{"id":8},{"type":"SECRET"}]'"#,
         "echo '[{\"id\":8,\"info\":null}]'",
         "echo 'SECRET'",
     ] {

@@ -389,7 +389,6 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     let reader_overflow = overflow.clone();
     thread::spawn(move || read_batches(reader, tx, &reader_overflow));
     let mut graph = Graph::default();
-    // Removal-only updates provide no initial registry state.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let remaining = deadline
@@ -409,10 +408,12 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 ));
             }
         };
-        if batch
-            .iter()
-            .all(|item| item.get("info") == Some(&Value::Null))
-        {
+        // Removals and entries without an ID or interface provide no initial state.
+        if !batch.iter().any(|item| {
+            item["id"].is_u64()
+                && item["type"].as_str().is_some_and(|name| !name.is_empty())
+                && item.get("info") != Some(&Value::Null)
+        }) {
             continue;
         }
         graph.update(batch);
