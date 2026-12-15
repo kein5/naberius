@@ -16,7 +16,7 @@ enum Stop {
     Interrupt,
 }
 
-fn marked_window(stop: Stop) -> (i32, Value, Vec<Value>) {
+fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
     // Feed pw-dump batches through stdin and keep the subscription open.
@@ -31,7 +31,9 @@ fn marked_window(stop: Stop) -> (i32, Value, Vec<Value>) {
         cmd
     };
     let mut monitor = cli()
-        .args(["diagnose", "--target", "app", "--out", "cuts"])
+        .args([
+            "diagnose", "--target", "app", "--out", "cuts", "--after", after,
+        ])
         .process_group(0)
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
@@ -88,7 +90,7 @@ fn marked_window(stop: Stop) -> (i32, Value, Vec<Value>) {
 
 #[test]
 fn terminal_interrupt_preserves_the_partial_window_without_a_gap() {
-    let (code, manifest, events) = marked_window(Stop::Interrupt);
+    let (code, manifest, events) = marked_window(Stop::Interrupt, "10s");
     assert_eq!(code, 130);
     assert_eq!(manifest["stop"], "interrupted");
     assert_eq!(manifest["gaps"], 0);
@@ -98,7 +100,7 @@ fn terminal_interrupt_preserves_the_partial_window_without_a_gap() {
 
 #[test]
 fn replaced_target_ends_marked_window_with_a_gap() {
-    let (code, manifest, events) = marked_window(Stop::ReplaceTarget);
+    let (code, manifest, events) = marked_window(Stop::ReplaceTarget, "10s");
     assert_eq!(code, 1);
     assert_eq!(manifest["stop"], "disconnected");
     assert_eq!(manifest["gaps"], 1);
@@ -112,4 +114,16 @@ fn replaced_target_ends_marked_window_with_a_gap() {
             .iter()
             .any(|r| r["kind"] == "node" && r["op"] == "add")
     );
+}
+
+#[test]
+fn stopping_after_the_window_does_not_change_its_completion_reason() {
+    for (stop, expected_code) in [(Stop::Interrupt, 130), (Stop::ReplaceTarget, 1)] {
+        let (code, manifest, events) = marked_window(stop, "0s");
+        assert_eq!(code, expected_code);
+        assert_eq!(manifest["stop"], "complete");
+        assert_eq!(manifest["gaps"], 0);
+        assert!(events.iter().any(|r| r["kind"] == "mark"));
+        assert!(!events.iter().any(|r| r["kind"] == "gap"));
+    }
 }

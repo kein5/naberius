@@ -315,13 +315,13 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             Err(_) => (),
         }
         let dropped = lost.swap(0, Relaxed);
+        let t = now();
         if dropped > 0 || disconnected {
-            let mut gap = Record::new(now(), Kind::Gap, Op::Lost, 0);
+            let mut gap = Record::new(t, Kind::Gap, Op::Lost, 0);
             gap.lost = (dropped > 0).then_some(dropped);
             recorder.push(gap);
             disconnected = true;
         }
-        let t = now();
         if t - sampled >= SECOND {
             let current = load();
             let mut r = Record::new(t, Kind::Load, Op::Sample, 0);
@@ -336,12 +336,13 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         }
         let stop = interrupted.load(Relaxed) || disconnected;
         for w in recorder.take(t, stop) {
-            let reason = if disconnected {
-                Stop::Disconnected
-            } else if stop {
-                Stop::Interrupted
-            } else {
+            // The session may stop after this window's inclusive endpoint.
+            let reason = if t > w.mark + requested[1] {
                 Stop::Complete
+            } else if disconnected {
+                Stop::Disconnected
+            } else {
+                Stop::Interrupted
             };
             let mark = w.id;
             save(&out, w, identity, requested, reason).map_err(failed)?;
