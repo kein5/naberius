@@ -66,9 +66,10 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             }}
         }])
     };
-    // Empty batches and departing clients can precede the initial registry dump.
+    // Batches without registry entries can precede the initial dump.
     writeln!(input, "[]").unwrap();
     writeln!(input, "{}", json!([{"id":51,"info":null}])).unwrap();
+    writeln!(input, "{}", json!([{}, {"id":8}, {"type":"ignored"}])).unwrap();
     writeln!(input, "{}", batch(41)).unwrap();
     let mut ready = String::new();
     BufReader::new(monitor.stderr.as_mut().unwrap())
