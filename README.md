@@ -1,5 +1,13 @@
+<h1 align="center">
+  <a name="naberiusナベリウス"></a>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-horizontal-dark.png">
+    <img src="docs/brand/logo-horizontal-light.png" width="600" alt="Naberius（ナベリウス）">
+  </picture>
+</h1>
+
 <p align="center">
-  <img src="docs/brand/social-preview.png" width="100%" alt="Naberius（ナベリウス）. An example timeline shows a microphone change, a marked dropout and recovery. The caption benchmark is planned.">
+  <strong>Trace audio dropouts on Linux with PipeWire.</strong>
 </p>
 
 <p align="center">
@@ -10,7 +18,12 @@
   <a href="LICENSE">MIT License</a>
 </p>
 
-# Naberius（ナベリウス）
+<p align="center">
+  <img alt="Platform: Linux" src="https://img.shields.io/badge/platform-Linux-176E67">
+  <img alt="Audio: PipeWire" src="https://img.shields.io/badge/audio-PipeWire-176E67">
+  <img alt="Language: Rust" src="https://img.shields.io/badge/language-Rust-176E67">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-176E67">
+</p>
 
 "Your voice just cut out." Mark the moment in Naberius and check what changed on your PC. This Rust CLI follows the audio path through PipeWire without modifying your apps or recording the conversation.
 
