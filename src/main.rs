@@ -86,11 +86,17 @@ fn run() -> io::Result<ExitCode> {
         Command::Inspector(cmd) => cmd.run(),
         Command::Bench(cmd) => cmd.run(),
     };
-    let (code, payload) = match result {
-        Ok(result) => (0, json!({"schema_version":1,"result":result})),
+    // Move potentially large previews into the response without reserializing them.
+    let mut payload = json!({"schema_version":1});
+    let code = match result {
+        Ok(result) => {
+            payload["result"] = result;
+            0
+        }
         Err((code, error)) => {
             diagnostic(format_args!("{error}"));
-            (code, json!({"schema_version":1,"error":error}))
+            payload["error"] = Value::String(error);
+            code
         }
     };
     let mut out = io::stdout().lock();
