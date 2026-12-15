@@ -114,13 +114,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         })
     };
     let m = read_manifest(open("manifest.json")?)?;
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid diagnostic window");
     let [lo, hi] = m.actual_ns;
     if !crate::inspector::valid_requested_window(m.requested_ns)
         || (m.stats_available && m.statistics_reason.is_some())
         || !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1])
     {
-        return Err(invalid());
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid diagnostic window",
+        ));
     }
     // Only explicit typed fields cross the publication boundary.
     let mut manifest = json!({"schema_version":1,"requested_ns":m.requested_ns,"actual_ns":m.actual_ns,
@@ -243,12 +245,28 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             (Kind::Load, _) => has_other_load = true,
             (Kind::Mark, op) => {
-                if op != Op::Dropout
-                    || r.object_id == 0
-                    || (r.object_id == m.mark_id && r.t_ns != 0)
-                    || !mark_ids.insert(r.object_id)
-                {
-                    return Err(invalid());
+                let invalid_mark = |reason: &str| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "Invalid mark in events.jsonl at line {}. {reason}",
+                            index + 1
+                        ),
+                    )
+                };
+                if op != Op::Dropout {
+                    return Err(invalid_mark("Expected op to be dropout."));
+                }
+                if r.object_id == 0 {
+                    return Err(invalid_mark("Expected a positive object_id."));
+                }
+                if r.object_id == m.mark_id && r.t_ns != 0 {
+                    return Err(invalid_mark(
+                        "Expected t_ns to be zero for the mark identified by manifest.json.",
+                    ));
+                }
+                if !mark_ids.insert(r.object_id) {
+                    return Err(invalid_mark("Found a duplicate object_id among marks."));
                 }
             }
             (Kind::Link, Op::Remove) => {
@@ -912,20 +930,32 @@ mod tests {
             "actual_ns":[0,2],"stats_available":false,"gaps":0,"stop":"complete"});
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        let other = Record::new(1, Kind::Mark, Op::Dropout, 2);
+        let other = Record::new(1, Kind::Mark, Op::Dropout, 993811);
         let zip = root.join("report.zip");
-        for (id, op, valid) in [
-            (2, Op::Dropout, false),
-            (0, Op::Dropout, false),
-            (3, Op::Add, false),
-            (3, Op::Dropout, true),
+        for (id, op, reason) in [
+            (993811, Op::Dropout, Some("duplicate object_id")),
+            (0, Op::Dropout, Some("positive object_id")),
+            (3, Op::Add, Some("dropout")),
+            (1, Op::Dropout, Some("t_ns")),
+            (3, Op::Dropout, None),
         ] {
             let last = Record::new(2, Kind::Mark, op, id);
             let rows = format!("{}\n{}\n{}\n", json!(mark), json!(other), json!(last));
             fs::write(root.join("events.jsonl"), rows).unwrap();
-            assert_eq!(run(root, None).is_ok(), valid, "{id} {op:?}");
-            assert_eq!(run(root, Some(&zip)).is_ok(), valid);
-            assert_eq!(zip.exists(), valid);
+            for output in [None, Some(zip.as_path())] {
+                let result = run(root, output);
+                if let Some(reason) = reason {
+                    let err = result.unwrap_err();
+                    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                    let message = err.to_string();
+                    assert!(message.contains("events.jsonl at line 3"), "{message}");
+                    assert!(message.contains(reason), "{message}");
+                    assert!(!message.contains("993811"));
+                } else {
+                    result.unwrap();
+                }
+            }
+            assert_eq!(zip.exists(), reason.is_none());
         }
     }
 
