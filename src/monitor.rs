@@ -400,7 +400,13 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&out)
-        .map_err(failed)?;
+        .map_err(|err| {
+            if err.kind() == io::ErrorKind::AlreadyExists {
+                failed("The output already exists. Choose a new directory with --out.")
+            } else {
+                failed(err)
+            }
+        })?;
     eprintln!("Ready, session {session}");
     let mut saved = vec![];
     let mut previous = read_cpu();
