@@ -267,8 +267,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             ),
         ));
     }
-    if !mark_ids.contains(&m.mark_id) || gaps != m.gaps {
-        return Err(invalid());
+    if !mark_ids.contains(&m.mark_id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "No mark in events.jsonl matches mark_id in manifest.json. Check that both files came from the same saved mark.",
+        ));
+    }
+    if gaps != m.gaps {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
+        ));
     }
     let interval = match (removed, added, gaps, interval_ns) {
         (_, _, 1.., _) => {
@@ -825,6 +834,30 @@ mod tests {
             assert_eq!(run(root, None).is_ok(), valid, "{id} {op:?}");
             assert_eq!(run(root, Some(&zip)).is_ok(), valid);
             assert_eq!(zip.exists(), valid);
+        }
+    }
+
+    #[test]
+    fn capture_mismatches_identify_the_field_without_echoing_local_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 993811);
+        fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
+        for (id, gaps, field) in [(987654, 0, "mark_id"), (993811, 1, "gaps")] {
+            let manifest = json!({"schema_version":1,"mark_id":id,"requested_ns":[-1000000000,0],
+                "actual_ns":[0,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            for out in [None, Some(zip.as_path())] {
+                let err = run(root, out).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                let message = err.to_string();
+                for name in ["manifest.json", "events.jsonl", field] {
+                    assert!(message.contains(name), "{message}");
+                }
+                assert!(!message.contains("993811") && !message.contains("987654"));
+            }
+            assert!(!zip.exists());
         }
     }
 
