@@ -164,11 +164,13 @@ impl Graph {
         }
         if let Some((_, name)) = &self.default_input {
             let mut r = Record::new(0, Kind::Default, Op::Add, 0);
-            r.to = self
+            let mut candidates = self
                 .objects
                 .values()
-                .find(|o| &o.name == name)
-                .map(|o| o.row.object_id);
+                .filter(|o| o.row.kind == Kind::Node && !name.is_empty() && &o.name == name);
+            if let (Some(node), None) = (candidates.next(), candidates.next()) {
+                r.to = Some(node.row.object_id);
+            }
             current.insert(0, r);
         }
         let mut events = vec![];
@@ -242,6 +244,30 @@ mod tests {
         assert!(graph.doctor(None)["default_input"].is_null());
         graph.update(vec![initial]);
         assert_eq!(graph.changes(8, 5, false)[0].op, Op::Add);
+    }
+
+    #[test]
+    fn default_reference_requires_a_unique_node_name() {
+        let mut graph = Graph::default();
+        graph.update(vec![
+            json!({"id":1,"type":"PipeWire:Interface:Port",
+                "info":{"props":{"object.serial":10,"node.name":"mic"}}}),
+            json!({"id":2,"type":"PipeWire:Interface:Node",
+                "info":{"props":{"object.serial":20,"node.name":"mic"}}}),
+            json!({"id":3,"type":"PipeWire:Interface:Node",
+                "info":{"props":{"object.serial":30,"node.name":"mic"}}}),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]}),
+        ]);
+        let initial = graph.changes(2, 0, true);
+        let input = initial.iter().find(|r| r.kind == Kind::Default).unwrap();
+        assert_eq!(input.to, None);
+
+        graph.update(vec![json!({"id":3,"info":null})]);
+        let changes = graph.changes(2, 1, false);
+        assert_eq!(changes.len(), 1);
+        assert_eq!((changes[0].from, changes[0].to), (None, graph.identity(2)));
     }
 
     #[test]

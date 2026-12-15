@@ -89,7 +89,7 @@ Inspector saves a window around each mark. If you stop without marking a dropout
 
 These are the default settings. If the default input changed just before a connection dropped, try pinning the input in your app and repeating the call. The timeline can't tell you how long the other person heard silence.
 
-In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. Check the `link` rows to see whether the app’s connection changed too.
+In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If several nodes share a name, Inspector leaves that input blank. Check the `link` rows to see whether the app’s connection changed too.
 
 Inspector uses `pw-dump -m -N` to follow the visible path upstream from your target. A node can leave that path and still exist in PipeWire. Driver statistics and ownership of any remaining objects are unknown.
 
