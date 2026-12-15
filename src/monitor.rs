@@ -71,7 +71,7 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
     Ok(result)
 }
 
-fn directory() -> io::Result<PathBuf> {
+fn session_directory(create: bool) -> io::Result<PathBuf> {
     let runtime = PathBuf::from(
         env::var_os("XDG_RUNTIME_DIR")
             .ok_or_else(|| io::Error::other("missing XDG_RUNTIME_DIR"))?,
@@ -80,12 +80,19 @@ fn directory() -> io::Result<PathBuf> {
         return Err(io::Error::other("XDG_RUNTIME_DIR must be an absolute path"));
     }
     let path = runtime.join("naberius");
-    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&path)
+    if create
+        && let Err(e) = fs::DirBuilder::new().mode(0o700).create(&path)
         && e.kind() != io::ErrorKind::AlreadyExists
     {
         return Err(e);
     }
-    let meta = path.symlink_metadata()?;
+    let meta = path.symlink_metadata().map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound && !runtime.is_dir() {
+            io::Error::other("XDG_RUNTIME_DIR must point to an existing directory")
+        } else {
+            err
+        }
+    })?;
     if !meta.is_dir() || meta.uid() != getuid().as_raw() || meta.mode() & 0o777 != 0o700 {
         return Err(io::Error::other("unsafe session directory"));
     }
@@ -148,11 +155,17 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
             "select one running session with --session (available IDs: {choices})"
         )));
     }
-    selected.ok_or_else(|| {
-        precondition(match session {
-            Some(_) => "No matching running session. Check --session against the ID printed by naberius diagnose.",
-            None => "No running session found. Start naberius diagnose and wait for 'Ready, session' before marking a dropout.",
-        })
+    selected.ok_or_else(|| missing_session(session))
+}
+
+fn missing_session(session: Option<&str>) -> (u8, String) {
+    precondition(match session {
+        Some(_) => {
+            "No matching running session. Check --session against the ID printed by naberius diagnose."
+        }
+        None => {
+            "No running session found. Start naberius diagnose and wait for 'Ready, session' before marking a dropout."
+        }
     })
 }
 
@@ -207,7 +220,12 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
 }
 
 pub fn mark(session: Option<String>) -> crate::Outcome {
-    let mut stream = connect_session(&directory().map_err(failed)?, session.as_deref())?;
+    let session = session.as_deref();
+    let dir = session_directory(false).map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => missing_session(session),
+        _ => failed(err),
+    })?;
+    let mut stream = connect_session(&dir, session)?;
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))
         .map_err(failed)?;
@@ -431,7 +449,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         recorder.push(event);
     }
     let session = std::process::id();
-    let path = directory().map_err(failed)?.join(format!("{session}.sock"));
+    let path = session_directory(true)
+        .map_err(failed)?
+        .join(format!("{session}.sock"));
     let listener = UnixListener::bind(&path).map_err(failed)?;
     let socket = Session(path);
     fs::set_permissions(&socket.0, fs::Permissions::from_mode(0o600)).map_err(failed)?;
