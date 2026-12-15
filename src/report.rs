@@ -44,7 +44,21 @@ fn alias(map: &mut BTreeMap<(u64, u64), usize>, epoch: u64, id: Option<u64>) -> 
 }
 
 fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
-    let m: Manifest = serde_json::from_reader(fs::File::open(dir.join("manifest.json"))?)?;
+    let open = |name: &str| {
+        fs::File::open(dir.join(name)).map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
+                io::Error::new(
+                    err.kind(),
+                    format!(
+                        "Missing {name}. Use the directory for a single saved mark (e.g. ./cuts/1)."
+                    ),
+                )
+            } else {
+                err
+            }
+        })
+    };
+    let m: Manifest = serde_json::from_reader(open("manifest.json")?)?;
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid diagnostic window");
     let [lo, hi] = m.actual_ns;
     if m.schema_version != 1
@@ -72,7 +86,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut has_host_load = false;
     let mut has_other_load = false;
     let mut last = None;
-    let rows = BufReader::new(fs::File::open(dir.join("events.jsonl"))?);
+    let rows = BufReader::new(open("events.jsonl")?);
     for (index, line) in rows.lines().enumerate() {
         let mut r: Record = serde_json::from_str(&line?)?;
         // Legacy overflow rows may still carry fields from the displaced event.
