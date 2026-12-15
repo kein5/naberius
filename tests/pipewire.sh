@@ -43,3 +43,35 @@ test -d "$out/empty"
 kill -INT "$pid"
 wait "$pid" || test "$?" = 130
 test -z "$(ls -A "$out/empty")"
+
+# Interrupt four overlapping windows while they are still collecting events.
+export LC_ALL=C
+overlap="$out/overlap"
+"$bin" diagnose --target app --after 60s --out "$overlap" &
+pid=$!
+for i in {1..100}; do test -d "$overlap" && break; sleep .05; done
+test -d "$overlap"
+for id in {1..4}; do
+  "$bin" mark --event dropout --session "$pid"
+done
+status=0
+"$bin" mark --event dropout --session "$pid" 2>"$out/rejection" || status=$?
+test "$status" = 4
+[[ $(<"$out/rejection") == *'four windows already open'* ]]
+kill -INT "$pid"
+status=0
+wait "$pid" || status=$?
+test "$status" = 130
+test ! -e "$overlap/5"
+for id in {1..4}; do
+  "$bin" report "$overlap/$id" --redact --out "$out/$id.zip"
+  unzip -p "$out/$id.zip" timeline.csv | awk -F, -v id="$id" '
+    $2=="mark" {
+      count++
+      if ($1 == "" || $6 != "dropout") bad=1
+      if (count < id && $1 >= 0) bad=1
+      if (count == id && $1 != 0) bad=1
+      if (count > id && $1 <= 0) bad=1
+    }
+    END { exit (bad || count != 4) }'
+done
