@@ -354,9 +354,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
 pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     let files = files(dir)?;
     let Some(out) = out else {
-        return Ok(
-            json!({"files":files,"excluded":["names","paths","persistent identifiers","absolute timestamps","text","audio","raw properties"]}),
-        );
+        let mut preview = json!({"excluded":["names","paths","persistent identifiers","absolute timestamps","text","audio","raw properties"]});
+        preview["files"] = Value::from_iter(files);
+        return Ok(preview);
     };
     let parent = out.parent().unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| {
