@@ -141,9 +141,20 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut has_other_load = false;
     let mut last = None;
     let rows = BufReader::new(open("events.jsonl")?);
-    for (index, line) in rows.lines().enumerate() {
-        let mut r: Record = serde_json::from_str(&line?)
-            .map_err(|err| capture_error("events.jsonl", index, err))?;
+    for (index, line) in rows.split(b'\n').enumerate() {
+        let bytes = line?;
+        let line = std::str::from_utf8(&bytes).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Invalid UTF-8 in events.jsonl at line {}, byte {}",
+                    index + 1,
+                    err.valid_up_to() + 1
+                ),
+            )
+        })?;
+        let mut r: Record =
+            serde_json::from_str(line).map_err(|err| capture_error("events.jsonl", index, err))?;
         // Legacy overflow rows may still carry fields from the displaced event.
         if r.kind != Kind::Gap {
             r.lost = None;
@@ -946,6 +957,19 @@ mod tests {
         let error = run(root, None).unwrap_err().to_string();
         assert!(error.contains("events.jsonl at line 2"), "{error}");
         assert!(!error.contains("SECRET"));
+        let mut corrupt = rows.lines().next().unwrap().as_bytes().to_vec();
+        corrupt.extend_from_slice(b"\r\nSECRET\xff");
+        fs::write(root.join("events.jsonl"), corrupt).unwrap();
+        let failed_zip = root.join("failed.zip");
+        for dest in [None, Some(failed_zip.as_path())] {
+            let error = run(root, dest).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                error.to_string(),
+                "Invalid UTF-8 in events.jsonl at line 2, byte 7"
+            );
+        }
+        assert!(!failed_zip.exists());
         fs::write(root.join("events.jsonl"), rows).unwrap();
         m["statistics_reason"] = json!("SECRET");
         fs::write(&path, m.to_string()).unwrap();
