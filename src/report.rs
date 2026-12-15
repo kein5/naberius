@@ -304,6 +304,34 @@ mod tests {
     }
 
     #[test]
+    fn report_requires_strict_time_and_sequence_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
+            "actual_ns":[-1,1],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        mark.seq = 2;
+        for (time, seq, valid) in [(-1, 3, false), (0, 1, false), (0, 2, false), (0, 3, true)] {
+            let zip = root.join(format!("{time}-{seq}.zip"));
+            let mut change = Record::new(time, Kind::Default, Op::Change, 0);
+            change.seq = seq;
+            fs::write(
+                root.join("events.jsonl"),
+                format!("{}\n{}\n", json!(mark), json!(change)),
+            )
+            .unwrap();
+            assert_eq!(run(root, None).is_ok(), valid, "time={time}, seq={seq}");
+            assert_eq!(
+                run(root, Some(&zip)).is_ok(),
+                valid,
+                "time={time}, seq={seq}"
+            );
+            assert_eq!(zip.exists(), valid);
+        }
+    }
+
+    #[test]
     fn overlapping_marks_must_not_reuse_the_window_mark_id() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
