@@ -43,6 +43,21 @@ fn alias(map: &mut BTreeMap<(u64, u64), usize>, epoch: u64, id: Option<u64>) -> 
     format!("A{}", map.entry((epoch, id)).or_insert(next))
 }
 
+fn capture_error(name: &str, offset: usize, err: serde_json::Error) -> io::Error {
+    if err.is_io() {
+        return err.into();
+    }
+    // Serde diagnostics can quote private values from the local capture.
+    let line = offset + err.line();
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "Invalid data in {name} at line {line}, column {}",
+            err.column()
+        ),
+    )
+}
+
 fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let open = |name: &str| {
         fs::File::open(dir.join(name)).map_err(|err| {
@@ -58,7 +73,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
         })
     };
-    let m: Manifest = serde_json::from_reader(open("manifest.json")?)?;
+    let m: Manifest = serde_json::from_reader(open("manifest.json")?)
+        .map_err(|err| capture_error("manifest.json", 0, err))?;
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid diagnostic window");
     let [lo, hi] = m.actual_ns;
     if m.schema_version != 1
@@ -90,7 +106,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut last = None;
     let rows = BufReader::new(open("events.jsonl")?);
     for (index, line) in rows.lines().enumerate() {
-        let mut r: Record = serde_json::from_str(&line?)?;
+        let mut r: Record = serde_json::from_str(&line?)
+            .map_err(|err| capture_error("events.jsonl", index, err))?;
         // Legacy overflow rows may still carry fields from the displaced event.
         if r.kind == Kind::Gap {
             r.from = None;
@@ -678,14 +695,18 @@ mod tests {
         }
         fs::write(
             root.join("events.jsonl"),
-            rows.replace("\"remove\"", "\"SECRET\""),
+            rows.replace("\"add\"", "\"SECRET\""),
         )
         .unwrap();
-        assert!(run(root, None).is_err());
+        let error = run(root, None).unwrap_err().to_string();
+        assert!(error.contains("events.jsonl at line 2"), "{error}");
+        assert!(!error.contains("SECRET"));
         fs::write(root.join("events.jsonl"), rows).unwrap();
         m["statistics_reason"] = json!("SECRET");
         fs::write(&path, m.to_string()).unwrap();
-        assert!(run(root, None).is_err());
+        let error = run(root, None).unwrap_err().to_string();
+        assert!(error.contains("manifest.json at line 1"), "{error}");
+        assert!(!error.contains("SECRET"));
         m["statistics_reason"] = json!("unsupported");
         m["stats_available"] = json!(true);
         fs::write(&path, m.to_string()).unwrap();
