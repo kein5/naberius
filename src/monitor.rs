@@ -310,6 +310,48 @@ fn save(
     Ok(())
 }
 
+fn save_windows(
+    recorder: &mut Recorder,
+    t: i64,
+    stop: Option<&Stop>,
+    out: &Path,
+    identity: Option<u64>,
+    requested: [i64; 2],
+    saved: &mut Vec<u64>,
+) -> Result<(), (u8, String)> {
+    let mut save_errors = Vec::new();
+    let mut windows = std::collections::VecDeque::from(recorder.take(t, stop.is_some()));
+    while let Some(w) = windows.pop_front() {
+        // The session may stop after this window's inclusive endpoint.
+        let reason = if t > w.mark + requested[1] {
+            Stop::Complete
+        } else if matches!(stop, Some(Stop::Disconnected)) {
+            Stop::Disconnected
+        } else {
+            Stop::Interrupted
+        };
+        let mark = w.id;
+        if let Err(err) = save(out, w, identity, requested, reason) {
+            // The first failure ends monitoring. Flush pending marks at the
+            // last observation, before returning the original save error.
+            if save_errors.is_empty() && stop.is_none() {
+                windows.extend(recorder.take(t, true));
+            }
+            save_errors.push(format!("Could not save mark {mark} ({err})"));
+            continue;
+        }
+        saved.push(mark);
+        crate::diagnostic(format_args!("Saved mark {mark}"));
+    }
+    if !save_errors.is_empty() {
+        return Err(failed(format!(
+            "{}; saved marks {saved:?}",
+            save_errors.join(". ")
+        )));
+    }
+    Ok(())
+}
+
 fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> {
     let delta = total.checked_sub(old)?;
     let busy = delta.checked_sub(idle.checked_sub(prev_idle)?)?;
@@ -503,33 +545,23 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             sampled = t;
             recorder.push(r);
         }
-        let stop = interrupted.load(Relaxed) || disconnected;
-        let mut save_errors = Vec::new();
-        for w in recorder.take(t, stop) {
-            // The session may stop after this window's inclusive endpoint.
-            let reason = if t > w.mark + requested[1] {
-                Stop::Complete
-            } else if disconnected {
-                Stop::Disconnected
-            } else {
-                Stop::Interrupted
-            };
-            let mark = w.id;
-            if let Err(err) = save(&out, w, identity, requested, reason) {
-                // Other windows in this batch have independent destinations.
-                save_errors.push(format!("Could not save mark {mark} ({err})"));
-                continue;
-            }
-            saved.push(mark);
-            crate::diagnostic(format_args!("Saved mark {mark}"));
-        }
-        if !save_errors.is_empty() {
-            return Err(failed(format!(
-                "{}; saved marks {saved:?}",
-                save_errors.join(". ")
-            )));
-        }
-        if stop {
+        let stop = if disconnected {
+            Some(Stop::Disconnected)
+        } else if interrupted.load(Relaxed) {
+            Some(Stop::Interrupted)
+        } else {
+            None
+        };
+        save_windows(
+            &mut recorder,
+            t,
+            stop.as_ref(),
+            &out,
+            identity,
+            requested,
+            &mut saved,
+        )?;
+        if stop.is_some() {
             let code = if interrupted.load(Relaxed) { 130 } else { 1 };
             return Err((
                 code,
@@ -572,6 +604,37 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn save_conflict_flushes_later_windows_at_the_last_observation() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path();
+        fs::write(out.join("1"), "existing").unwrap();
+        let mut recorder = Recorder::new(0, SECOND, SECOND);
+        recorder.mark(0).unwrap();
+        recorder.mark(SECOND / 2).unwrap();
+        let mut saved = vec![];
+        let (code, error) = save_windows(
+            &mut recorder,
+            SECOND + 1,
+            None,
+            out,
+            None,
+            [-SECOND, SECOND],
+            &mut saved,
+        )
+        .unwrap_err();
+        assert_eq!(code, 1);
+        assert!(error.contains("Could not save mark 1"));
+        assert_eq!(fs::read_to_string(out.join("1")).unwrap(), "existing");
+        assert_eq!(saved, [2]);
+        assert!(error.contains("saved marks [2]"));
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(out.join("2/manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["stop"], "interrupted");
+        assert_eq!(manifest["actual_ns"][1], SECOND / 2 + 1);
+        assert!(out.join("2/events.jsonl").is_file());
+    }
 
     #[test]
     fn empty_batches_leave_queue_capacity_for_removals() {
