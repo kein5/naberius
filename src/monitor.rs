@@ -233,10 +233,40 @@ pub fn mark(session: Option<String>) -> crate::Outcome {
     stream.shutdown(std::net::Shutdown::Write).map_err(failed)?;
     read_mark_reply(stream)
 }
-struct Session(PathBuf);
+struct Session {
+    path: PathBuf,
+    listener: UnixListener,
+    file_id: (u64, u64),
+}
+
+impl Session {
+    fn bind(path: PathBuf) -> io::Result<Self> {
+        let listener = UnixListener::bind(&path)?;
+        // The listener fd and the filesystem socket have different inodes.
+        let meta = path.symlink_metadata()?;
+        if !meta.file_type().is_socket() {
+            return Err(io::Error::other("session socket was replaced"));
+        }
+        let socket = Self {
+            path,
+            listener,
+            file_id: (meta.dev(), meta.ino()),
+        };
+        fs::set_permissions(&socket.path, fs::Permissions::from_mode(0o600))?;
+        socket.listener.set_nonblocking(true)?;
+        Ok(socket)
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        // Best effort: a different session may have rebound this path.
+        if let Ok(meta) = self.path.symlink_metadata()
+            && meta.file_type().is_socket()
+            && (meta.dev(), meta.ino()) == self.file_id
+        {
+            let _ = fs::remove_file(&self.path);
+        }
     }
 }
 
@@ -451,10 +481,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     let path = session_directory(true)
         .map_err(failed)?
         .join(format!("{session}.sock"));
-    let listener = UnixListener::bind(&path).map_err(failed)?;
-    let socket = Session(path);
-    fs::set_permissions(&socket.0, fs::Permissions::from_mode(0o600)).map_err(failed)?;
-    listener.set_nonblocking(true).map_err(failed)?;
+    let socket = Session::bind(path).map_err(failed)?;
     fs::DirBuilder::new()
         .mode(0o700)
         .create(&out)
@@ -543,7 +570,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 ),
             ));
         }
-        if let Ok((mut stream, _)) = listener.accept() {
+        if let Ok((mut stream, _)) = socket.listener.accept() {
             if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
                 continue;
             }
@@ -749,5 +776,29 @@ mod tests {
                 .as_pathname(),
             other.local_addr().unwrap().as_pathname()
         );
+    }
+
+    #[test]
+    fn session_cleanup_only_removes_its_original_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("1.sock");
+        let bind = || Session::bind(path.clone()).unwrap();
+
+        drop(bind());
+        assert!(!path.try_exists().unwrap());
+
+        let session = bind();
+        fs::remove_file(&path).unwrap();
+        let replacement = UnixListener::bind(&path).unwrap();
+        drop(session);
+        UnixStream::connect(&path).unwrap();
+        drop(replacement);
+
+        fs::remove_file(&path).unwrap();
+        let session = bind();
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, "keep").unwrap();
+        drop(session);
+        assert_eq!(fs::read(&path).unwrap(), b"keep");
     }
 }
