@@ -97,6 +97,28 @@ impl Drop for Session {
         let _ = fs::remove_file(&self.0);
     }
 }
+
+fn monitor_command() -> Command {
+    use rustix::process::{Signal, getpid, getppid, set_parent_process_death_signal};
+    use std::os::unix::process::CommandExt;
+
+    let parent = getpid();
+    let mut command = Command::new("pw-dump");
+    // SAFETY: Only issue Linux syscalls and construct errors from errno in the
+    // child between fork and exec. No allocation or locking is permitted here.
+    unsafe {
+        command.pre_exec(move || {
+            set_parent_process_death_signal(Some(Signal::KILL))?;
+            // The parent may already have exited before we armed the signal.
+            if getppid() != Some(parent) {
+                return Err(rustix::io::Errno::SRCH.into());
+            }
+            Ok(())
+        });
+    }
+    command
+}
+
 struct Monitor(Child);
 impl Drop for Monitor {
     fn drop(&mut self) {
@@ -171,7 +193,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     let signal = interrupted.clone();
     ctrlc::set_handler(move || signal.store(true, Relaxed)).map_err(failed)?;
     let mut child = Monitor(
-        Command::new("pw-dump")
+        monitor_command()
             .args(["-m", "-N"])
             .stdout(Stdio::piped())
             .spawn()
