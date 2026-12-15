@@ -323,6 +323,23 @@ fn load_sample(
     row
 }
 
+fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Vec<Value>>, overflow: &AtomicBool) {
+    for batch in serde_json::Deserializer::from_reader(reader).into_iter::<Vec<Value>>() {
+        let Ok(items) = batch else { break };
+        if items.is_empty() {
+            continue;
+        }
+        match tx.try_send(items) {
+            Ok(()) => (),
+            Err(mpsc::TrySendError::Full(_)) => {
+                overflow.store(true, Relaxed);
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+}
+
 pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::Outcome {
     let requested = [-i64::from(before) * SECOND, i64::from(after) * SECOND];
     let interrupted = Arc::new(AtomicBool::new(false));
@@ -341,21 +358,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     let (tx, rx) = mpsc::sync_channel(32);
     let overflow = Arc::new(AtomicBool::new(false));
     let reader_overflow = overflow.clone();
-    thread::spawn(move || {
-        for batch in serde_json::Deserializer::from_reader(reader).into_iter::<Vec<Value>>() {
-            let Ok(items) = batch else { break };
-            match tx.try_send(items) {
-                Ok(()) => (),
-                Err(mpsc::TrySendError::Full(_)) => {
-                    reader_overflow.store(true, Relaxed);
-                    break;
-                }
-                Err(_) => break,
-            }
-        }
-    });
+    thread::spawn(move || read_batches(reader, tx, &reader_overflow));
     let mut graph = Graph::default();
-    // Empty batches and removal-only updates provide no initial registry state.
+    // Removal-only updates provide no initial registry state.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let remaining = deadline
@@ -509,6 +514,27 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_batches_leave_queue_capacity_for_removals() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let overflow = AtomicBool::new(false);
+        let input = br#"[] [] [{"id":8,"info":null}] []"#;
+        read_batches(input.as_slice(), tx, &overflow);
+        assert!(!overflow.load(Relaxed));
+        assert_eq!(rx.recv().unwrap(), vec![json!({"id":8,"info":null})]);
+        assert!(rx.recv().is_err());
+    }
+
+    #[test]
+    fn nonempty_batches_still_signal_queue_overflow() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let overflow = AtomicBool::new(false);
+        let input = br#"[{"id":8,"info":null}] [] [{"id":9,"info":null}]"#;
+        read_batches(input.as_slice(), tx, &overflow);
+        assert!(overflow.load(Relaxed));
+        assert_eq!(rx.recv().unwrap(), vec![json!({"id":8,"info":null})]);
+    }
 
     #[test]
     fn mark_requires_an_acknowledgment_with_an_id_and_window() {
