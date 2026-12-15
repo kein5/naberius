@@ -181,10 +181,16 @@ impl Graph {
                 });
             }
         }
-        for (id, &r) in &current {
+        for (id, &row) in &current {
+            let mut r = row;
             let op = match self.visible.get(id) {
                 Some(old) if *old == r => continue,
-                Some(_) => Op::Change,
+                Some(old) => {
+                    if r.kind == Kind::Default {
+                        r.from = old.to;
+                    }
+                    Op::Change
+                }
                 None if initial => Op::Snapshot,
                 None => Op::Add,
             };
@@ -236,5 +242,48 @@ mod tests {
         assert!(graph.doctor(None)["default_input"].is_null());
         graph.update(vec![initial]);
         assert_eq!(graph.changes(8, 5, false)[0].op, Op::Add);
+    }
+
+    #[test]
+    fn default_change_keeps_the_previous_input_only_on_the_transition() {
+        let node = |id: u64, name: &str| {
+            json!({
+                "id":id,"type":"PipeWire:Interface:Node",
+                "info":{"props":{"object.serial":id,"node.name":name}}
+            })
+        };
+        let default = |name: &str| {
+            json!({
+                "id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":name}}]
+            })
+        };
+        let mut graph = Graph::default();
+        graph.update(vec![node(8, "mic"), node(9, "second"), default("mic")]);
+        let mut recorder = crate::recorder::Recorder::new(0, 10, 0);
+        for row in graph.changes(8, 0, true) {
+            recorder.push(row);
+        }
+        graph.update(vec![default("second")]);
+        let changes = graph.changes(8, 1, false);
+        assert_eq!(changes.len(), 1);
+        let change = changes[0];
+        assert_eq!((change.kind, change.op), (Kind::Default, Op::Change));
+        assert_eq!(
+            (change.from, change.to),
+            (graph.identity(8), graph.identity(9))
+        );
+        recorder.push(change);
+        assert!(graph.changes(8, 2, false).is_empty());
+
+        recorder.mark(12).unwrap();
+        let window = recorder.take(13, false).pop().unwrap();
+        let snapshot = window
+            .events
+            .iter()
+            .find(|r| r.kind == Kind::Default)
+            .unwrap();
+        assert_eq!(snapshot.op, Op::Snapshot);
+        assert_eq!((snapshot.from, snapshot.to), (None, graph.identity(9)));
     }
 }
