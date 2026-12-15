@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Run after cargo build. The isolated daemon has no session manager or hardware nodes.
 set -euo pipefail
-export XDG_RUNTIME_DIR=$(mktemp -d)
+XDG_RUNTIME_DIR=$(mktemp -d)
+export XDG_RUNTIME_DIR
+# A separate socket still lets PipeWire load the user's node and startup rules.
+export HOME="$XDG_RUNTIME_DIR" XDG_CONFIG_HOME="$XDG_RUNTIME_DIR/config"
+unset PIPEWIRE_CONFIG_DIR PIPEWIRE_CONFIG_NAME PIPEWIRE_CONFIG_PREFIX
 export PIPEWIRE_RUNTIME_DIR=$XDG_RUNTIME_DIR PIPEWIRE_REMOTE=pipewire-0
 pipewire >"$XDG_RUNTIME_DIR/log" 2>&1 &
 server=$!
