@@ -1,0 +1,3 @@
+#!/bin/sh
+# The test links this launcher into its own temporary directory.
+. "$0.sh"

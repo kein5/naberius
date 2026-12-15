@@ -26,16 +26,20 @@ fn missing_pw_dump_identifies_the_required_tool() {
     }
 }
 
-fn mock_app_snapshot() -> tempfile::TempDir {
-    use std::os::unix::fs::PermissionsExt;
-
+// Keep the executable read-only while parallel tests write their own responses.
+fn mock_dump(script: &str) -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
-    let dump = root.path().join("pw-dump");
-    fs::write(&dump, r#"#!/bin/sh
-echo '[{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"app","object.serial":41}}}]'
-"#).unwrap();
-    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    let launcher = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/pipewire-tools/pw-dump");
+    std::os::unix::fs::symlink(launcher, root.path().join("pw-dump")).unwrap();
+    fs::write(root.path().join("pw-dump.sh"), script).unwrap();
     root
+}
+
+fn mock_app_snapshot() -> tempfile::TempDir {
+    mock_dump(
+        r#"echo '[{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"app","object.serial":41}}}]'"#,
+    )
 }
 
 #[test]
@@ -72,18 +76,13 @@ fn session_paths_never_fall_back_to_the_working_directory() {
 
 #[test]
 fn diagnose_explains_an_incomplete_initial_snapshot() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let root = tempfile::tempdir().unwrap();
-    let dump = root.path().join("pw-dump");
     for script in [
         "exit 1",
         "echo '[]'",
         "echo '[{\"id\":8,\"info\":null}]'",
         "echo 'SECRET'",
     ] {
-        fs::write(&dump, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+        let root = mock_dump(script);
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
             .current_dir(root.path())
             .env("PATH", root.path())
@@ -107,12 +106,7 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
 
 #[test]
 fn doctor_reports_failed_dump_without_exposing_its_output() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let root = tempfile::tempdir().unwrap();
-    let dump = root.path().join("pw-dump");
-    fs::write(&dump, "#!/bin/sh\necho SECRET\necho PRIVATE >&2\nexit 17\n").unwrap();
-    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    let root = mock_dump("echo SECRET\necho PRIVATE >&2\nexit 17");
     let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
         .env("PATH", root.path())
         .args(["doctor", "--json"])
@@ -132,13 +126,8 @@ fn doctor_reports_failed_dump_without_exposing_its_output() {
 
 #[test]
 fn doctor_identifies_invalid_snapshots_without_echoing_private_values() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let root = tempfile::tempdir().unwrap();
-    let dump = root.path().join("pw-dump");
     for data in [r#""SECRET""#, "[", ""] {
-        fs::write(&dump, format!("#!/bin/sh\necho '{data}'\n")).unwrap();
-        fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+        let root = mock_dump(&format!("echo '{data}'"));
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
             .env("PATH", root.path())
             .args(["doctor", "--json"])
