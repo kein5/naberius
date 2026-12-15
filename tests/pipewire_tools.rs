@@ -137,7 +137,12 @@ fn diagnose_preserves_existing_outputs_and_explains_how_to_retry() {
     fs::create_dir(root.path().join("cuts")).unwrap();
     let saved = root.path().join("cuts/saved");
     fs::write(&saved, "original").unwrap();
-    for out in ["cuts", "cuts/saved"] {
+    for (out, hint) in [
+        ("cuts", "new directory"),
+        ("cuts/saved", "new directory"),
+        ("missing/cuts", "existing parent directory"),
+        ("cuts/saved/nested", "existing parent directory"),
+    ] {
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
             .current_dir(root.path())
             .env("PATH", root.path())
@@ -148,11 +153,9 @@ fn diagnose_preserves_existing_outputs_and_explains_how_to_retry() {
         assert_eq!(output.status.code(), Some(1));
         let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let error = payload["error"].as_str().unwrap();
-        assert!(
-            error.contains("new directory") && error.contains("--out"),
-            "{error}"
-        );
+        assert!(error.contains(hint) && error.contains("--out"), "{error}");
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+        assert!(!root.path().join("missing").exists());
         assert_eq!(fs::read_to_string(&saved).unwrap(), "original");
         assert_eq!(fs::read_dir(root.path().join("cuts")).unwrap().count(), 1);
         assert_eq!(
