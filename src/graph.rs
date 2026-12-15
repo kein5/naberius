@@ -47,7 +47,7 @@ impl Graph {
                         && let Some(values) = item["metadata"].as_array()
                         && let Some(source) = values
                             .iter()
-                            .find(|v| v["subject"] == 0 && v["key"] == "default.audio.source")
+                            .rfind(|v| v["subject"] == 0 && v["key"] == "default.audio.source")
                     {
                         self.default_input = source["value"]["name"]
                             .as_str()
@@ -320,6 +320,22 @@ mod tests {
         assert!(graph.doctor(None)["default_input"].is_null());
         graph.update(vec![initial]);
         assert_eq!(graph.changes(8, 5, false)[0].op, Op::Add);
+
+        graph.update(vec![metadata(
+            31,
+            "default",
+            json!([source(0, "mic"), source(0, "second"), source(8, "other")]),
+        )]);
+        assert_eq!(graph.doctor(None)["default_input"], "second");
+        assert_eq!(graph.changes(8, 6, false)[0].op, Op::Change);
+
+        graph.update(vec![metadata(
+            31,
+            "default",
+            json!([source(0, "second"), {"subject":0,"key":"default.audio.source","value":null}]),
+        )]);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        assert_eq!(graph.changes(8, 7, false)[0].op, Op::Remove);
     }
 
     #[test]
