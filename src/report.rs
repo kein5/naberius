@@ -2,7 +2,7 @@ use crate::recorder::{Kind, Op, Record, Source};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, BufRead, BufReader, Write},
     path::Path,
@@ -99,7 +99,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut default_updates = 0;
     let mut removal = None;
     let mut interval_ns = None;
-    let mut marks = 0;
+    let mut mark_ids = BTreeSet::new();
     let mut gaps = 0u64;
     let mut host_samples = 0;
     let mut cpu_readings = 0;
@@ -140,8 +140,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 memory_readings += usize::from(r.memory_bytes.is_some());
             }
             (Kind::Load, _) => has_other_load = true,
-            (Kind::Mark, Op::Dropout) if r.object_id == m.mark_id && r.t_ns == 0 => marks += 1,
-            (Kind::Mark, _) if r.object_id == m.mark_id => return Err(invalid()),
+            (Kind::Mark, op) => {
+                if op != Op::Dropout
+                    || r.object_id == 0
+                    || (r.object_id == m.mark_id && r.t_ns != 0)
+                    || !mark_ids.insert(r.object_id)
+                {
+                    return Err(invalid());
+                }
+            }
             (Kind::Link, Op::Remove) => {
                 removed += 1;
                 removal = Some(r);
@@ -186,7 +193,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             r.memory_bytes.map(|n| n.to_string()).unwrap_or_default()
         ));
     }
-    if marks != 1 || gaps != m.gaps {
+    if !mark_ids.contains(&m.mark_id) || gaps != m.gaps {
         return Err(invalid());
     }
     let interval = match (removed, added, gaps, interval_ns) {
@@ -601,6 +608,31 @@ mod tests {
                 valid,
                 "time={time}, seq={seq}"
             );
+            assert_eq!(zip.exists(), valid);
+        }
+    }
+
+    #[test]
+    fn every_mark_requires_a_unique_positive_id_and_dropout_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
+            "actual_ns":[0,2],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let other = Record::new(1, Kind::Mark, Op::Dropout, 2);
+        let zip = root.join("report.zip");
+        for (id, op, valid) in [
+            (2, Op::Dropout, false),
+            (0, Op::Dropout, false),
+            (3, Op::Add, false),
+            (3, Op::Dropout, true),
+        ] {
+            let last = Record::new(2, Kind::Mark, op, id);
+            let rows = format!("{}\n{}\n{}\n", json!(mark), json!(other), json!(last));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            assert_eq!(run(root, None).is_ok(), valid, "{id} {op:?}");
+            assert_eq!(run(root, Some(&zip)).is_ok(), valid);
             assert_eq!(zip.exists(), valid);
         }
     }
