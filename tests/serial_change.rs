@@ -13,6 +13,7 @@ use std::{
 
 enum Stop {
     SaveConflict,
+    ClosedStderr,
     ReplaceTarget,
     Burst,
     Interrupt,
@@ -33,7 +34,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         cmd
     };
     let mut command = cli();
-    if matches!(stop, Stop::SaveConflict) {
+    if matches!(stop, Stop::SaveConflict | Stop::ClosedStderr) {
         command.arg("--json").stdout(Stdio::piped());
     }
     let mut monitor = command
@@ -95,6 +96,12 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             .success()
     );
     match stop {
+        Stop::ClosedStderr => {
+            drop(monitor.stderr.take());
+            let second = cli().args(["mark", "--event", "dropout"]).output().unwrap();
+            assert!(second.status.success());
+            kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
+        }
         Stop::SaveConflict => {
             fs::write(dir.join("cuts/2"), "existing").unwrap();
             assert!(
@@ -127,6 +134,12 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         thread::sleep(Duration::from_millis(10));
     }
     let code = monitor.wait().unwrap().code().unwrap();
+    if matches!(stop, Stop::ClosedStderr) {
+        assert_eq!(code, 130);
+        let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+        assert_eq!(payload["error"], "interrupted; saved marks [1, 2]");
+        assert!(dir.join("cuts/2/events.jsonl").is_file());
+    }
     if matches!(stop, Stop::SaveConflict) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         let error = payload["error"].as_str().unwrap();
@@ -233,4 +246,9 @@ fn save_failure_identifies_the_failed_mark_and_preserves_the_first() {
     let (code, manifest, _) = marked_window(Stop::SaveConflict, "60s");
     assert_eq!(code, 1);
     assert_eq!(manifest["mark_id"], 1);
+}
+
+#[test]
+fn closed_stderr_does_not_interrupt_saving_overlapping_marks() {
+    marked_window(Stop::ClosedStderr, "60s");
 }
