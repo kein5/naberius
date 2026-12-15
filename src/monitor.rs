@@ -181,6 +181,26 @@ enum MarkReply {
     },
 }
 
+struct MarkReplyReader {
+    stream: UnixStream,
+    deadline: Instant,
+}
+
+impl Read for MarkReplyReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(remaining))?;
+        let n = self.stream.read(buf)?;
+        if Instant::now() > self.deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(n)
+    }
+}
+
 fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     const LIMIT: u64 = 1024;
     let unconfirmed = |reason: &str| {
@@ -226,12 +246,12 @@ pub fn mark(session: Option<String>) -> crate::Outcome {
         _ => failed(err),
     })?;
     let mut stream = connect_session(&dir, session)?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .map_err(failed)?;
     stream.write_all(REQUEST).map_err(failed)?;
     stream.shutdown(std::net::Shutdown::Write).map_err(failed)?;
-    read_mark_reply(stream)
+    read_mark_reply(MarkReplyReader {
+        stream,
+        deadline: Instant::now() + Duration::from_secs(3),
+    })
 }
 struct Session {
     path: PathBuf,
@@ -739,6 +759,29 @@ mod tests {
             assert!(message.contains("before retrying"));
             assert!(!message.contains("SECRET"));
         }
+    }
+
+    #[test]
+    fn partial_mark_replies_do_not_restart_the_timeout() {
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        let reader = MarkReplyReader {
+            stream: reader,
+            deadline: Instant::now() + Duration::from_millis(100),
+        };
+        let sender = thread::spawn(move || {
+            for chunk in br#"{"mark_id":1,"requested_ns":[-1000000000,0]}"#.chunks(5) {
+                if writer.write_all(chunk).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+        });
+        let result = read_mark_reply(reader);
+        sender.join().unwrap();
+        let (code, message) = result.unwrap_err();
+        assert_eq!(code, 1);
+        assert!(message.contains("Timed out"), "{message}");
+        assert!(message.contains("Saved mark"));
     }
 
     #[test]
