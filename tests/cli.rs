@@ -114,3 +114,28 @@ fn malformed_session_ids_fail_before_session_discovery() {
         assert!(!root.path().join("naberius").exists());
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn missing_monitor_explains_how_to_find_the_session() {
+    let runtime = tempfile::tempdir().unwrap();
+    for (args, hint) in [
+        (vec![], "Ready, session"),
+        (vec!["--session", "42"], "--session"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .args(["mark", "--event", "dropout", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(
+            error.contains("diagnose") && error.contains(hint),
+            "{error}"
+        );
+        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+    }
+}
