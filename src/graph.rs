@@ -124,9 +124,23 @@ impl Graph {
                 json!({"from":serial(o.output),"to":serial(o.input)})
             })
             .collect();
-        json!({"connected":true,"nodes":nodes.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),
+        let hint = match (target, nodes.as_slice()) {
+            (Some(_), []) => {
+                Some("No matching node. Run naberius doctor to list available nodes.".to_owned())
+            }
+            (Some(_), [(_, first), _, ..]) => Some(format!(
+                "Multiple matching nodes. Choose one by serial, for example --target serial:{}.",
+                first["serial"]
+            )),
+            _ => None,
+        };
+        let mut result = json!({"connected":true,"nodes":nodes.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),
             "default_input":self.default_input.as_ref().map(|(_, name)| name),"links":links,"statistics":null,"statistics_reason":"unsupported",
-            "creation_permission":null,"remnants":null})
+            "creation_permission":null,"remnants":null});
+        if let Some(hint) = hint {
+            result["hint"] = json!(hint);
+        }
+        result
     }
     pub fn identity(&self, id: u64) -> Option<u64> {
         self.objects.get(&id).map(|o| o.row.object_id)

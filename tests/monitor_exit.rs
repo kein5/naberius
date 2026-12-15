@@ -58,3 +58,44 @@ fn interrupt_before_initial_snapshot_cancels_startup() {
     assert!(!root.path().join("cuts").exists());
     assert!(!root.path().join("naberius").exists());
 }
+
+#[test]
+fn target_errors_explain_how_to_select_one_node() {
+    let root = tempfile::tempdir().unwrap();
+    let dump = root.path().join("pw-dump");
+    let nodes = [41, 42].map(|id| {
+        serde_json::json!({
+            "id":id, "type":"PipeWire:Interface:Node",
+            "info":{"props":{"application.name":"app","object.serial":id}}
+        })
+    });
+    fs::write(
+        &dump,
+        format!("#!/bin/sh\necho '{}'\n", serde_json::json!(nodes)),
+    )
+    .unwrap();
+    fs::set_permissions(&dump, fs::Permissions::from_mode(0o700)).unwrap();
+    for command in ["doctor", "diagnose --out cuts"] {
+        for (target, count, hint) in [
+            ("missing", 0, "naberius doctor"),
+            ("app", 2, "--target serial:41"),
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+                .current_dir(root.path())
+                .env("PATH", root.path())
+                .env("XDG_RUNTIME_DIR", root.path())
+                .args(command.split_whitespace())
+                .args(["--target", target, "--json"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(4));
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let error: serde_json::Value =
+                serde_json::from_str(payload["error"].as_str().unwrap()).unwrap();
+            assert_eq!(error["nodes"].as_array().unwrap().len(), count);
+            assert!(error["hint"].as_str().unwrap().contains(hint));
+            assert!(String::from_utf8(output.stderr).unwrap().contains(hint));
+            assert!(!root.path().join("cuts").exists());
+        }
+    }
+}
