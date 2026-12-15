@@ -7,7 +7,7 @@ use rustix::{net::sockopt::socket_peercred, process::getuid};
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -292,8 +292,10 @@ fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> 
     Some(permille as u16)
 }
 
-fn cpu_counters(stat: &str) -> Option<(u64, u64)> {
-    let mut fields = stat.lines().next()?.split_whitespace();
+fn cpu_counters(mut stat: impl BufRead) -> Option<(u64, u64)> {
+    let mut aggregate = String::new();
+    stat.read_line(&mut aggregate).ok()?;
+    let mut fields = aggregate.split_whitespace();
     if fields.next()? != "cpu" {
         return None;
     }
@@ -321,7 +323,9 @@ fn used_memory(mem: &str) -> Option<u64> {
 }
 
 fn read_cpu() -> Option<(u64, u64)> {
-    cpu_counters(&fs::read_to_string("/proc/stat").ok()?)
+    // Keep read-ahead small even on hosts with many per-CPU rows.
+    let stat = fs::File::open("/proc/stat").ok()?;
+    cpu_counters(BufReader::with_capacity(256, stat))
 }
 
 fn load_sample(
@@ -608,10 +612,22 @@ mod tests {
     }
 
     #[test]
+    fn cpu_sampling_stops_after_the_aggregate_row() {
+        let mut stat = b"cpu 50 0 0 45 5 0 0 1 10 0\ncpu0 20 0 0 20 0 0 0 0\n".as_slice();
+        assert_eq!(cpu_counters(&mut stat), Some((101, 50)));
+        assert_eq!(stat, b"cpu0 20 0 0 20 0 0 0 0\n");
+        let incomplete = b"cpu 50 0 0 45 5\n0 0 1\n";
+        assert_eq!(cpu_counters(incomplete.as_slice()), None);
+    }
+
+    #[test]
     fn host_readings_require_aggregate_cpu_and_known_memory_units() {
-        assert_eq!(cpu_counters("cpu0 50 0 0 50 0 0 0 0"), None);
-        assert_eq!(cpu_counters("cpu 50 0 0 50 0"), None);
-        assert_eq!(cpu_counters("cpu  50 0 0 45 5 0 0 1 10 0"), Some((101, 50)));
+        assert_eq!(cpu_counters("cpu0 50 0 0 50 0 0 0 0".as_bytes()), None);
+        assert_eq!(cpu_counters("cpu 50 0 0 50 0".as_bytes()), None);
+        assert_eq!(
+            cpu_counters("cpu  50 0 0 45 5 0 0 1 10 0".as_bytes()),
+            Some((101, 50))
+        );
         assert_eq!(used_memory("MemTotal: 100 MB\nMemAvailable: 60 kB"), None);
         assert_eq!(used_memory("MemTotal: 100 kB\nMemAvailable: 60"), None);
     }
@@ -621,12 +637,12 @@ mod tests {
         let memory = used_memory("MemTotal: 100 kB\nMemAvailable: 60 kB");
         assert_eq!(memory, Some(40960));
         assert_eq!(used_memory("MemTotal: 10 kB\nMemAvailable: 20 kB"), None);
-        let mut previous = cpu_counters("cpu 50 0 0 50 0 0 0 0");
-        let current = cpu_counters("cpu 56 0 0 54 0 0 0 0");
+        let mut previous = cpu_counters("cpu 50 0 0 50 0 0 0 0".as_bytes());
+        let current = cpu_counters("cpu 56 0 0 54 0 0 0 0".as_bytes());
         let row = load_sample(10, 10, &mut previous, current, used_memory(""));
         assert_eq!((row.cpu_permille, row.memory_bytes), (Some(600), None));
 
-        let missing = load_sample(20, 10, &mut previous, cpu_counters(""), memory);
+        let missing = load_sample(20, 10, &mut previous, cpu_counters("".as_bytes()), memory);
         let resumed = load_sample(30, 10, &mut previous, Some((130, 60)), memory);
         for row in [missing, resumed] {
             assert_eq!((row.cpu_permille, row.memory_bytes), (None, memory));
