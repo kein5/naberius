@@ -2,6 +2,8 @@
 
 初版の範囲は[設計書 §7](design.md#7-検証順と非目標)、採用済みの方針は[§8](design.md#8-初版の決定事項)に従う。各段階で分かったことは、レビューする人が判断を追えるように PR 本文に残す。
 
+開発と CI で使う Rust、Cocogitto、cargo-deny の版は [mise.toml](../mise.toml) にまとめている。[mise](https://mise.jdx.dev/) を導入し、リポジトリのルートで設定を確認してから `mise trust`、`mise install` を実行する。シェルで mise を有効にしていない場合は、`mise exec -- cargo test --locked` のように実行する。
+
 ## 1. 要件を確認する
 
 `interrogate` で「誰が、どの条件で、何を観測できればよいか」を掘り下げる。`in-your-own-words` で期待する結果と対象外のことを自分の言葉で言い直し、依頼とのずれを解消する。例えば Inspector で追えるのは手元の入力切替や切断の時系列で、相手側の無音時間は分からない。
@@ -22,17 +24,16 @@
 
 コミット件名は Conventional Commits の `type(scope): 説明` に合わせる。type は `feat`、`fix`、`docs`、`test`、`refactor`、`perf`、`build`、`ci`、`chore`、`style`、`revert` のいずれか。scope は省略できる。破壊的変更にはコロンの直前に `!` を付ける。コロンの後に半角スペースを置き、既存の慣習に合わせて英語で説明を書く。説明は空欄や空白だけにしない。
 
-例は `fix: preserve the mark`、`feat(inspector)!: change the event schema`。PR の `commit-conventions` ジョブは [Cocogitto 7.0.0](https://github.com/cocogitto/cocogitto/releases/tag/7.0.0) で比較先にない全コミットを検査し、マージコミットを除外する。許可する11種類はこの版の既定値と一致する。
+例は `fix: preserve the mark`、`feat(inspector)!: change the event schema`。PR の `commit-conventions` ジョブは Cocogitto で比較先にない全コミットを検査し、マージコミットを除外する。許可する11種類は固定した版の既定値と一致する。
 
-ローカルでは公式配布物の `cog` を PATH に置き、リポジトリのルートで次を実行する。積み重ねた PR では `origin/main` を直前の比較先に置き換える。
+ローカルではリポジトリのルートで次を実行する。積み重ねた PR では `origin/main` を直前の比較先に置き換える。
 
 ```sh
-cog --version  # cog 7.0.0
 git fetch origin
-cog check --ignore-merge-commits origin/main..HEAD
+mise exec -- cog check --ignore-merge-commits origin/main..HEAD
 ```
 
-コミット時にも検査する場合は、既存の `commit-msg` フックがないことを確認して `cog install-hook commit-msg` を実行する。[cog.toml](../cog.toml) に定義したフックがローカルに入り、`cog verify` が規約外のメッセージを拒否する。導入は任意で、クローン時には有効にならない。
+コミット時にも検査する場合は、Git から `cog` を実行できるよう mise を有効にする。既存の `commit-msg` フックがないことを確認して `cog install-hook commit-msg` を実行する。[cog.toml](../cog.toml) に定義したフックがローカルに入り、`cog verify` が規約外のメッセージを拒否する。導入は任意で、クローン時には有効にならない。
 
 ### PR 本文
 

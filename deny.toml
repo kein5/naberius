@@ -12,7 +12,7 @@ confidence-threshold = 0.93
 multiple-versions = "deny"
 wildcards = "deny"
 # zip pulls in zeroize_derive 1.5.0, which needs syn 2. clap_derive and serde_derive use syn 3.
-skip = [{ crate = "syn@=2.0.119" }]
+skip = [{ crate = "syn@2.0.119" }]
 
 [sources]
 unknown-registry = "deny"
