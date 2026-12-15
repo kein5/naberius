@@ -40,6 +40,25 @@ unzip -p "$out/test.zip" timeline.csv | awk -F, '
   $2=="link" && $6=="add" && $1>0 && $5==dst && $4!=src { switched=1; nextsrc=$4 }
   END { exit !(marked && switched && role[dst]=="target" && role[src]=="upstream" && role[nextsrc]=="upstream") }'
 test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
+# Keep the switched link intact across a forced exit and a fresh session.
+links=$(pw-link -lI)
+[[ $links == *second:capture_MONO* && $links == *app:playback_MONO* ]]
+check_links() {
+  local current
+  current=$(pw-link -lI)
+  [[ $current == "$links" ]] || { echo "PipeWire links changed during monitoring" >&2; return 1; }
+}
+"$bin" diagnose --target app --out "$out/killed" &
+pid=$!
+for i in {1..100}; do test -d "$out/killed" && break; sleep .05; done
+test -d "$out/killed"
+check_links
+kill -KILL "$pid"
+status=0
+wait "$pid" 2>/dev/null || status=$?
+test "$status" = 137
+check_links
+
 "$bin" diagnose --target app --out "$out/empty" &
 pid=$!
 for i in {1..100};do test -d "$out/empty" && break; sleep .05;done
@@ -47,6 +66,7 @@ test -d "$out/empty"
 kill -INT "$pid"
 wait "$pid" || test "$?" = 130
 test -z "$(ls -A "$out/empty")"
+check_links
 
 # Interrupt four overlapping windows while they are still collecting events.
 export LC_ALL=C
@@ -55,7 +75,9 @@ overlap="$out/overlap"
 pid=$!
 for i in {1..100}; do test -d "$overlap" && break; sleep .05; done
 test -d "$overlap"
-for id in {1..4}; do
+# Automatic selection must skip the stale socket from the killed session.
+"$bin" mark --event dropout
+for id in {2..4}; do
   "$bin" mark --event dropout --session "$pid"
 done
 status=0
@@ -83,3 +105,4 @@ for id in {1..4}; do
     }
     END { exit (bad || count != 4) }'
 done
+check_links
