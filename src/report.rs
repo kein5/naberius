@@ -62,6 +62,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "invalid diagnostic window");
     let [lo, hi] = m.actual_ns;
     if m.schema_version != 1
+        || !crate::inspector::valid_requested_window(m.requested_ns)
         || (m.stats_available && m.statistics_reason.is_some())
         || !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1])
     {
@@ -554,6 +555,30 @@ mod tests {
             } else {
                 assert!(!zip.exists());
             }
+        }
+    }
+
+    #[test]
+    fn requested_window_must_fit_inspector_limits_even_for_short_captures() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
+        for (start, end, valid) in [
+            (-1_000_000_000_i64, 0_i64, true),
+            (-120_000_000_000, 60_000_000_000, true),
+            (-999_999_999, 0, false),
+            (-120_000_000_001, 0, false),
+            (-1_000_000_000, 60_000_000_001, false),
+            (i64::MIN, i64::MAX, false),
+        ] {
+            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[start,end],
+                "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"interrupted"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let out = root.join(format!("{start}-{end}.zip"));
+            assert_eq!(run(root, None).is_ok(), valid, "{start}..{end}");
+            assert_eq!(run(root, Some(&out)).is_ok(), valid, "{start}..{end}");
+            assert_eq!(out.exists(), valid);
         }
     }
 
