@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod preflight;
 use clap::{Subcommand, ValueEnum};
 use std::path::PathBuf;
 
@@ -40,7 +42,16 @@ pub(crate) enum Bench {
     },
 }
 impl Bench {
+    #[cfg(not(target_os = "linux"))]
     pub fn run(self) -> crate::Outcome {
         crate::unavailable()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn run(self) -> crate::Outcome {
+        match self {
+            Self::Preflight { scenario, target } => preflight::run(&scenario, &target),
+            _ => crate::unavailable(),
+        }
     }
 }
