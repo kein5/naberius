@@ -65,7 +65,7 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
     })?;
     graph.update(snapshot);
     let result = graph.doctor(target);
-    if target.is_some() && graph.targets(target).len() != 1 {
+    if target.is_some() && !matches!(result["nodes"].as_array(), Some(nodes) if nodes.len() == 1) {
         return Err(precondition(result));
     }
     Ok(result)
@@ -419,15 +419,14 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         graph.update(batch);
         break;
     }
-    let candidates = graph.targets(Some(&target));
-    let [(id, _)] = candidates.as_slice() else {
+    let Some(id) = graph.unique_target(&target) else {
         return Err(precondition(graph.doctor(Some(&target))));
     };
-    let identity = graph.identity(*id);
+    let identity = graph.identity(id);
     let mut recorder = Recorder::new(0, -requested[0], requested[1]);
     let origin = Instant::now();
     let now = || origin.elapsed().as_nanos() as i64;
-    for event in graph.changes(*id, 0, true) {
+    for event in graph.changes(id, 0, true) {
         recorder.push(event);
     }
     let session = std::process::id();
@@ -458,10 +457,10 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             Ok(batch) => {
                 let t = now();
                 graph.update(batch);
-                if graph.identity(*id) != identity {
+                if graph.identity(id) != identity {
                     disconnected = true;
                 }
-                for event in graph.changes(if disconnected { u64::MAX } else { *id }, t, false) {
+                for event in graph.changes(if disconnected { u64::MAX } else { id }, t, false) {
                     recorder.push(event);
                 }
             }
