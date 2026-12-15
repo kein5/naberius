@@ -106,23 +106,28 @@ impl Graph {
             );
         }
     }
-    pub fn targets(&self, target: Option<&str>) -> Vec<(u64, Value)> {
+    fn targets(&self, target: Option<&str>) -> impl Iterator<Item = (u64, &Object)> {
+        let serial = target
+            .and_then(|t| t.strip_prefix("serial:"))
+            .map(str::parse::<u64>);
         self.objects
             .iter()
-            .filter(|(_, o)| {
+            .filter(move |(_, o)| {
                 o.row.kind == Kind::Node
-                    && target.is_none_or(|t| {
-                        if let Some(serial) = t.strip_prefix("serial:") {
-                            return serial.parse() == Ok(o.serial);
-                        }
-                        !t.is_empty() && (t == o.app || t == o.name)
-                    })
+                    && match &serial {
+                        Some(number) => number.as_ref() == Ok(&o.serial),
+                        None => target.is_none_or(|t| !t.is_empty() && (t == o.app || t == o.name)),
+                    }
             })
-            .map(|(&id, o)| (id, json!({"serial":o.serial,"app":o.app,"node":o.name})))
-            .collect()
+            .map(|(&id, o)| (id, o))
+    }
+    pub fn unique_target(&self, target: &str) -> Option<u64> {
+        let mut matches = self.targets(Some(target));
+        let (id, _) = matches.next()?;
+        matches.next().is_none().then_some(id)
     }
     pub fn doctor(&self, target: Option<&str>) -> Value {
-        let nodes = self.targets(target);
+        let nodes: Vec<_> = self.targets(target).collect();
         let links: Vec<_> = self
             .objects
             .values()
@@ -146,13 +151,19 @@ impl Graph {
             }
             (Some(_), [(_, first), _, ..]) => Some(format!(
                 "Multiple matching nodes. Choose one by serial, for example --target serial:{}.",
-                first["serial"]
+                first.serial
             )),
             _ => None,
         };
-        let mut result = json!({"connected":true,"nodes":nodes.into_iter().map(|(_,v)|v).collect::<Vec<_>>(),
-            "default_input":self.default_input.as_ref().map(|(_, name)| name),"links":links,"statistics":null,"statistics_reason":"unsupported",
+        let nodes = nodes
+            .into_iter()
+            .map(|(_, o)| json!({"serial":o.serial,"app":o.app,"node":o.name}))
+            .collect();
+        let mut result = json!({"connected":true,
+            "default_input":self.default_input.as_ref().map(|(_, name)| name),"statistics":null,"statistics_reason":"unsupported",
             "creation_permission":null,"remnants":null});
+        result["nodes"] = Value::Array(nodes);
+        result["links"] = Value::Array(links);
         if let Some(hint) = hint {
             result["hint"] = json!(hint);
         }
@@ -551,6 +562,10 @@ mod tests {
             link(12, 9, 3),
             link(13, 3, 8),
         ]);
+        assert_eq!(graph.unique_target("app"), None);
+        assert_eq!(graph.unique_target("missing"), None);
+        assert_eq!(graph.unique_target("other"), Some(3));
+        assert_eq!(graph.unique_target("serial:91"), Some(9));
         assert_eq!(
             graph.doctor(Some("app"))["links"],
             json!([
