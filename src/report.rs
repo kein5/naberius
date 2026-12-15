@@ -204,10 +204,23 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             (Kind::Default, Op::Add | Op::Change | Op::Remove) => default_updates += 1,
             (Kind::Load, Op::Sample) if r.source == Source::Host => {
-                if r.interval_ns.is_some_and(|ns| ns <= 0)
-                    || r.cpu_permille.is_some_and(|cpu| cpu > 1000)
-                {
-                    return Err(invalid());
+                if r.interval_ns.is_some_and(|ns| ns <= 0) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "Invalid host interval_ns in events.jsonl at line {}. Expected a positive duration in nanoseconds.",
+                            index + 1
+                        ),
+                    ));
+                }
+                if r.cpu_permille.is_some_and(|cpu| cpu > 1000) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "Invalid host cpu_permille in events.jsonl at line {}. Expected 0 to 1000 inclusive.",
+                            index + 1
+                        ),
+                    ));
                 }
                 host_samples += 1;
                 cpu_readings += usize::from(r.cpu_permille.is_some());
@@ -416,13 +429,13 @@ mod tests {
             "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"});
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        for (interval, cpu, valid) in [
-            (Some(1), Some(1001), false),
-            (Some(0), None, false),
-            (Some(-1), Some(0), false),
-            (Some(1), Some(1000), true),
-            (None, Some(0), true),
-            (None, None, true),
+        for (interval, cpu, invalid_field) in [
+            (Some(1), Some(1001), Some("cpu_permille")),
+            (Some(0), None, Some("interval_ns")),
+            (Some(-1), Some(0), Some("interval_ns")),
+            (Some(1), Some(1000), None),
+            (None, Some(0), None),
+            (None, None, None),
         ] {
             let mut sample = Record::new(-1, Kind::Load, Op::Sample, 0);
             sample.interval_ns = interval;
@@ -430,9 +443,18 @@ mod tests {
             let rows = format!("{}\n{}\n", json!(sample), json!(mark));
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let out = root.join(format!("{interval:?}-{cpu:?}.zip"));
-            assert_eq!(run(root, None).is_ok(), valid, "{interval:?} {cpu:?}");
-            assert_eq!(run(root, Some(&out)).is_ok(), valid);
-            assert_eq!(out.exists(), valid);
+            for output in [None, Some(out.as_path())] {
+                let result = run(root, output);
+                if let Some(field) = invalid_field {
+                    let err = result.unwrap_err();
+                    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                    assert!(err.to_string().contains(field), "{err}");
+                    assert!(err.to_string().contains("events.jsonl at line 1"), "{err}");
+                } else {
+                    result.unwrap();
+                }
+            }
+            assert_eq!(out.exists(), invalid_field.is_none());
         }
     }
 
