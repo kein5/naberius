@@ -1090,14 +1090,31 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     };
     // Skip staging for occupied paths, including dangling symlinks. A new
     // entry can still appear before publication, so keep persist_noclobber.
-    if let Ok(metadata) = out.symlink_metadata() {
-        if metadata.is_dir() {
+    match out.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "The output is a directory. Include a new ZIP file name (e.g. --out diagnostic.zip).",
             ));
         }
-        return Err(occupied());
+        Ok(_) => return Err(occupied()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        #[cfg(target_os = "linux")]
+        Err(err) if err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
+            return Err(io::Error::new(
+                err.kind(),
+                "The ZIP output path is too long. Choose a shorter path or file name with --out.",
+            ));
+        }
+        Err(err) => {
+            let kind = err.kind();
+            return Err(io::Error::new(
+                kind,
+                format!(
+                    "Could not check the ZIP destination ({kind}). Choose a path with --out in an existing directory where you can write."
+                ),
+            ));
+        }
     }
     let parent = out.parent().unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| {
