@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Write as _},
     fs,
-    io::{self, BufRead, BufReader, BufWriter, Seek, Write},
+    io::{self, BufRead, BufReader, BufWriter, Write},
     path::Path,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -97,14 +97,21 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
 }
 
 fn read_manifest(file: fs::File) -> io::Result<Manifest> {
-    let mut input = BufReader::new(file);
+    // Serde skips the bytes of ignored strings without checking their encoding.
+    let input = io::read_to_string(file).map_err(|err| {
+        if err.kind() == io::ErrorKind::InvalidData {
+            io::Error::new(err.kind(), "Invalid UTF-8 in manifest.json")
+        } else {
+            err
+        }
+    })?;
     let unsupported = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "Unsupported capture version in manifest.json. This build reads schema_version 1 only.",
         )
     };
-    let m: Manifest = match serde_json::from_reader(&mut input) {
+    let m: Manifest = match serde_json::from_str(&input) {
         Ok(Object(manifest)) => manifest,
         Err(err) => {
             // A newer schema can also change or omit fields required by version 1.
@@ -112,13 +119,11 @@ fn read_manifest(file: fs::File) -> io::Result<Manifest> {
             struct Header {
                 schema_version: u64,
             }
-            if err.is_data() {
-                input.rewind()?;
-                if let Ok(Object(header)) = serde_json::from_reader::<_, Object<Header>>(input)
-                    && header.schema_version != 1
-                {
-                    return Err(unsupported());
-                }
+            if err.is_data()
+                && let Ok(Object(header)) = serde_json::from_str::<Object<Header>>(&input)
+                && header.schema_version != 1
+            {
+                return Err(unsupported());
             }
             return Err(capture_error("manifest.json", 0, err));
         }
@@ -805,6 +810,31 @@ mod tests {
                 assert!(err.to_string().contains(location), "{err}");
                 assert!(!zip.exists());
             }
+        }
+    }
+
+    #[test]
+    fn manifest_requires_utf8_even_in_ignored_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let path = root.join("manifest.json");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete",
+            "extra":{"name":"PRIVATE-音声"}});
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
+        let mut bytes = manifest.to_string().into_bytes();
+        fs::write(&path, &bytes).unwrap();
+        assert!(!run(root, None).unwrap().to_string().contains("PRIVATE"));
+        let offset = bytes.iter().position(|b| !b.is_ascii()).unwrap();
+        bytes[offset] = 0xff;
+        fs::write(&path, bytes).unwrap();
+        for dest in [None, Some(zip.as_path())] {
+            let err = run(root, dest).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(err.to_string(), "Invalid UTF-8 in manifest.json");
+            assert!(!zip.exists());
         }
     }
 
