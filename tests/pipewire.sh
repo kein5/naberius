@@ -27,11 +27,19 @@ pw-link mic:capture_MONO app:playback_MONO
 # Keep the default distinct from the app's link after the switch.
 pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
 check_default() {
-  local snapshot
+  local snapshot default_serial
   snapshot=$("$bin" doctor --target app --json)
   [[ $snapshot == *'"default_input":"mic"'* ]] || { echo "Unexpected default input" >&2; return 1; }
+  [[ $snapshot =~ '"default_input_serial":'([0-9]+) ]]
+  default_serial=${BASH_REMATCH[1]}
+  [[ $snapshot =~ '"from":'([0-9]+) ]]
+  if [[ $1 == linked ]]; then
+    [[ ${BASH_REMATCH[1]} == "$default_serial" ]]
+  else
+    [[ ${BASH_REMATCH[1]} != "$default_serial" ]]
+  fi
 }
-check_default
+check_default linked
 "$bin" diagnose --target app --after 1s --out "$out" 2>"$XDG_RUNTIME_DIR/completed-progress" &
 pid=$!
 for i in {1..100};do test -d "$out" && break; sleep .05;done
@@ -76,7 +84,7 @@ for i in {1..100}; do
   sleep .05
 done
 check_audio_state() {
-  check_default
+  check_default switched
   local current
   current=$(pw-link -lI)
   [[ $current == "$links" ]] || { echo "PipeWire links changed during monitoring" >&2; return 1; }
@@ -227,7 +235,7 @@ wait "$pid" || status=$?
 test "$status" = 130
 # Recreating the link may give it a new registry ID.
 [[ $(pw-link -l) == "$before_reconnect" ]]
-check_default
+check_default switched
 "$bin" report "$out/reconnect/1" --redact --out "$out/reconnect.zip"
 report=$(unzip -p "$out/reconnect.zip" report.md)
 [[ $report == *'This measures notification timing only.'* ]]
