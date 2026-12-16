@@ -29,11 +29,13 @@ fn json_usage_errors_keep_diagnostics_on_stderr() {
 #[test]
 fn invalid_targets_explain_all_selector_forms() {
     for args in [
-        "doctor --target=",
-        "diagnose --target serial:abc --out dest",
+        &["doctor", "--target="][..],
+        &["diagnose", "--target", "serial:abc", "--out", "dest"],
+        &["bench", "preflight", "scenario", "--target", "  "],
+        &["doctor", "--target", "　"],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
-            .args(args.split_whitespace())
+            .args(args)
             .arg("--json")
             .output()
             .unwrap();

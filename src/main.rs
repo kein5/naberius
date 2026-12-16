@@ -24,12 +24,15 @@ struct Cli {
     command: Command,
 }
 
+fn is_target_name(value: &str) -> bool {
+    !value.trim().is_empty() && !value.starts_with("serial:")
+}
+
 fn parse_target(value: &str) -> Result<String, &'static str> {
-    if value.is_empty()
-        || value
-            .strip_prefix("serial:")
-            .is_some_and(|n| n.parse::<u64>().is_err())
-    {
+    let is_serial = value
+        .strip_prefix("serial:")
+        .is_some_and(|n| n.parse::<u64>().is_ok());
+    if !is_serial && !is_target_name(value) {
         return Err(
             "expected an application name, node name, or serial:NUMBER (for example, serial:49)",
         );

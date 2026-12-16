@@ -164,6 +164,7 @@ impl Graph {
         has_registry_state
     }
     fn targets(&self, target: Option<&str>) -> impl Iterator<Item = (u64, &Object)> {
+        let valid_name = target.is_none_or(crate::is_target_name);
         let serial = target
             .and_then(|t| t.strip_prefix("serial:"))
             .map(str::parse::<u64>);
@@ -173,7 +174,7 @@ impl Graph {
                 o.row.kind == Kind::Node
                     && match &serial {
                         Some(number) => number.as_ref() == Ok(&o.serial),
-                        None => target.is_none_or(|t| !t.is_empty() && (t == o.app || t == o.name)),
+                        None => valid_name && target.is_none_or(|t| t == o.app || t == o.name),
                     }
             })
             .map(|(&id, o)| (id, o))
@@ -227,9 +228,8 @@ impl Graph {
                                     *names.entry(node.app.as_str()).or_insert(0) += 1;
                                 }
                             }
-                            let unique = |name: &str| {
-                                !name.is_empty() && !name.starts_with("serial:") && names[name] == 1
-                            };
+                            let unique =
+                                |name: &str| crate::is_target_name(name) && names[name] == 1;
                             let advice = if nodes.iter().any(|(_, node)| unique(&node.name)) {
                                 "Run naberius doctor and choose a unique node name."
                             } else if nodes.iter().any(|(_, node)| unique(&node.app)) {
@@ -870,6 +870,8 @@ mod tests {
         };
         for (name, selectable) in [
             ("", false),
+            ("　 ", false),
+            (" padded name ", true),
             ("shared", false),
             ("other", false),
             ("serial:99", false),
