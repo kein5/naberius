@@ -837,6 +837,17 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
         preview["files"] = Value::from_iter(files);
         return Ok(preview);
     };
+    let occupied = || {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "The output already exists. Choose a new ZIP path with --out.",
+        )
+    };
+    // Skip staging for occupied paths, including dangling symlinks. A new
+    // entry can still appear before publication, so keep persist_noclobber.
+    if out.symlink_metadata().is_ok() {
+        return Err(occupied());
+    }
     let parent = out.parent().unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| {
         // The tempfile diagnostic includes the full local staging path.
@@ -859,10 +870,7 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     zip.finish()?.flush()?;
     if let Err(err) = temp.persist_noclobber(out) {
         if err.error.kind() == io::ErrorKind::AlreadyExists {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "The output already exists. Choose a new ZIP path with --out.",
-            ));
+            return Err(occupied());
         }
         // The outer PersistError includes both the temporary and destination paths.
         let cause = err.error;
@@ -2437,6 +2445,16 @@ mod tests {
         {
             let output_dir = root.join("PRIVATE-OUTPUT");
             fs::create_dir(&output_dir).unwrap();
+            let dangling = root.join("PRIVATE-link.zip");
+            std::os::unix::fs::symlink(&missing, &dangling).unwrap();
+            for path in [&output_dir, &dangling] {
+                let err = run(root, Some(path)).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+                assert!(err.to_string().contains("--out"));
+                assert!(!err.to_string().contains("PRIVATE"));
+            }
+            assert_eq!(fs::read_link(&dangling).unwrap(), missing);
+            assert!(!missing.exists());
             let long_name = output_dir.join("PRIVATE".repeat(40));
             let message = run(root, Some(&long_name)).unwrap_err().to_string();
             assert!(
