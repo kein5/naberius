@@ -463,6 +463,17 @@ enum MonitorLoss {
     Overflow,
 }
 
+impl MonitorLoss {
+    fn gap(&self, time: i64) -> Record {
+        let op = match self {
+            Self::Overflow => Op::Overflow,
+            Self::Target | Self::Subscription => Op::Lost,
+        };
+        // A pw-dump batch can yield zero or many events on the monitored path.
+        Record::new(time, Kind::Gap, op, 0)
+    }
+}
+
 fn monitor_stop(loss: Option<MonitorLoss>, interrupted: bool) -> Option<(Stop, u8, &'static str)> {
     // A recorded loss takes precedence even if Ctrl+C arrives during shutdown.
     if let Some(loss) = loss {
@@ -733,9 +744,8 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
         if overflow.load(Relaxed) && !matches!(loss, Some(MonitorLoss::Target)) {
             loss = Some(MonitorLoss::Overflow);
         }
-        if loss.is_some() {
-            // A pw-dump batch can yield zero or many events on the monitored path.
-            recorder.push(Record::new(t, Kind::Gap, Op::Lost, 0));
+        if let Some(reason) = &loss {
+            recorder.push(reason.gap(t));
         }
         if t - sampled >= SECOND {
             let current = read_cpu();
@@ -802,11 +812,12 @@ mod tests {
             Some((Stop::Interrupted, 130, "interrupted"))
         ));
         for interrupted in [false, true] {
-            for (loss, hint) in [
-                (MonitorLoss::Target, "target"),
-                (MonitorLoss::Subscription, "pw-dump"),
-                (MonitorLoss::Overflow, "queue"),
+            for (loss, hint, op) in [
+                (MonitorLoss::Target, "target", Op::Lost),
+                (MonitorLoss::Subscription, "pw-dump", Op::Lost),
+                (MonitorLoss::Overflow, "queue", Op::Overflow),
             ] {
+                assert_eq!(loss.gap(42), Record::new(42, Kind::Gap, op, 0));
                 assert!(matches!(
                     monitor_stop(Some(loss), interrupted),
                     Some((Stop::Disconnected, 1, message)) if message.contains(hint)

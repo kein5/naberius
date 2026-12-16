@@ -158,6 +158,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         thread::sleep(Duration::from_millis(10));
     }
     let code = monitor.wait().unwrap().code().unwrap();
+    let mut queue_overflow = false;
     if matches!(stop, Stop::ReplaceTarget | Stop::Burst) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         let error = payload["error"].as_str().unwrap();
@@ -171,10 +172,8 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
                 "{error}"
             );
         } else {
-            assert!(
-                error.contains("queue") || error.contains("pw-dump"),
-                "{error}"
-            );
+            queue_overflow = error.contains("queue");
+            assert!(queue_overflow || error.contains("pw-dump"), "{error}");
         }
     }
     if matches!(stop, Stop::ClosedStderr) {
@@ -220,6 +219,10 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
+    if matches!(stop, Stop::Burst) {
+        let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
+        assert_eq!(gap["op"], if queue_overflow { "overflow" } else { "lost" });
+    }
     (code, manifest, events)
 }
 
@@ -289,7 +292,6 @@ fn subscription_loss_does_not_count_batches_as_events() {
     assert_eq!(manifest["stop"], "disconnected");
     assert_eq!(manifest["gaps"], 1);
     let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
-    assert_eq!(gap["op"], "lost");
     assert_eq!(gap.get("lost"), Some(&Value::Null));
 }
 
