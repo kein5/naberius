@@ -70,7 +70,10 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
             "No usable registry entries in the PipeWire snapshot. Run pw-dump -N in the same session to check the connection.",
         ));
     }
-    let result = graph.doctor(target);
+    let mut result = graph.doctor(target);
+    if let Ok(ids) = refused_session_ids() {
+        result["remnants"] = json!({"refused_session_ids": ids});
+    }
     if target.is_some() && !matches!(result["nodes"].as_array(), Some(nodes) if nodes.len() == 1) {
         return Err(precondition(result));
     }
@@ -145,6 +148,39 @@ fn read_mark_request(mut stream: &UnixStream, deadline: Instant) -> io::Result<b
 
 const SOCKET_PATH_TOO_LONG: &str = "Session socket path is too long. Use a shorter absolute XDG_RUNTIME_DIR for both diagnose and mark.";
 
+fn session_id(entry: &fs::DirEntry) -> Option<u32> {
+    let name = entry.file_name();
+    crate::inspector::parse_session(name.to_str()?.strip_suffix(".sock")?).ok()
+}
+
+fn refused_session_ids() -> io::Result<Vec<u32>> {
+    let mut ids = Vec::new();
+    let dir = match session_directory(false) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(ids),
+        Err(e) => return Err(e),
+    };
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let Some(id) = session_id(&entry) else {
+            continue;
+        };
+        if !entry.file_type()?.is_socket() {
+            continue;
+        }
+        // A probe sends no mark request. A full queue still has a listener.
+        if let Err(err) = try_connect_session(&entry.path()) {
+            match err.kind() {
+                io::ErrorKind::ConnectionRefused => ids.push(id),
+                io::ErrorKind::NotFound | io::ErrorKind::WouldBlock => (),
+                _ => return Err(err),
+            }
+        }
+    }
+    ids.sort_unstable();
+    Ok(ids)
+}
+
 fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, String)> {
     let mut selected = None;
     let mut ids = Vec::new();
@@ -186,12 +222,7 @@ fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, 
     } else {
         for entry in fs::read_dir(dir).map_err(failed)? {
             let entry = entry.map_err(failed)?;
-            let name = entry.file_name();
-            let Some(id) = name
-                .to_str()
-                .and_then(|name| name.strip_suffix(".sock"))
-                .and_then(|name| crate::inspector::parse_session(name).ok())
-            else {
+            let Some(id) = session_id(&entry) else {
                 continue;
             };
             check(id, &entry.path(), entry.file_type())?;
