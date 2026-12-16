@@ -303,6 +303,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed = 0;
     let mut added = 0;
     let mut default_updates = 0;
+    let mut default_updates_after_mark = 0u64;
     let mut nearest_default: Option<(Record, usize)> = None;
     let mut first_path_error = None;
     let mut tracked_object = None;
@@ -479,6 +480,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             (Kind::Default, Op::Add | Op::Change | Op::Remove) => {
                 default_updates += 1;
+                default_updates_after_mark += u64::from(mark_position.is_some());
                 // Keep the earlier observation when both are equally close to the mark.
                 if nearest_default
                     .as_ref()
@@ -865,8 +867,16 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             _ => String::new(),
         };
         let updates = count(default_updates, "update");
+        let split = if default_updates > 1 {
+            let before = default_updates - default_updates_after_mark;
+            format!(
+                " Updates in timeline order ({before} before the reference mark, {default_updates_after_mark} after)."
+            )
+        } else {
+            String::new()
+        };
         format!(
-            "\n\nThe timeline records {updates} to the default input reference. The recorded update nearest the mark was at {} ms on line {line} of timeline.csv.{transition} Default input records alone do not establish which input the application used.",
+            "\n\nThe timeline records {updates} to the default input reference.{split} The recorded update nearest the mark was at {} ms on line {line} of timeline.csv.{transition} Default input records alone do not establish which input the application used.",
             milliseconds(update.t_ns)
         )
     } else {
@@ -2475,6 +2485,48 @@ mod tests {
                 )),
                 "{report}"
             );
+        }
+    }
+
+    #[test]
+    fn tied_default_updates_are_counted_relative_to_the_selected_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":2,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let first = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let selected = Record::new(0, Kind::Mark, Op::Dropout, 2);
+        let default = |op| Record::new(0, Kind::Default, op, 0);
+        let snapshot = default(Op::Snapshot);
+        let updates = [default(Op::Remove), default(Op::Add), default(Op::Change)];
+        for total in 1..=updates.len() {
+            for before in 0..=total {
+                let mut rows = vec![first, snapshot];
+                rows.extend(&updates[..before]);
+                rows.push(selected);
+                rows.extend(&updates[before..total]);
+                rows.push(snapshot);
+                let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+                for (seq, mut row) in rows.into_iter().enumerate() {
+                    row.seq = seq as u64;
+                    writeln!(events, "{}", json!(row)).unwrap();
+                }
+                drop(events);
+                let report = &files(root).unwrap()["report.md"];
+                if total == 1 {
+                    assert!(report.contains("1 update to the default input reference"));
+                    assert!(!report.contains("Updates in timeline order"));
+                } else {
+                    assert!(
+                        report.contains(&format!(
+                            "Updates in timeline order ({before} before the reference mark, {} after)",
+                            total - before
+                        )),
+                        "{report}"
+                    );
+                }
+            }
         }
     }
 
