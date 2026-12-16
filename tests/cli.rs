@@ -253,3 +253,24 @@ fn mark_distinguishes_invalid_runtime_paths_from_idle_sessions() {
         0o755
     );
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn json_output_reports_a_failed_final_flush() {
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .args(["bench", "calibrate", "--out", "unused", "--json"])
+        .stdout(
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("Could not write to stdout")
+    );
+}
