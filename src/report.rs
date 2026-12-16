@@ -308,7 +308,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut gap_at_or_after_mark = false;
     let mut overflow_before = false;
     let mut overflow_after = false;
-    let mut nearest_gap: Option<(i64, Op)> = None;
+    let mut nearest_gap: Option<Record> = None;
     // At most 65,536 rows can contribute a u64 count each.
     let mut known_losses = 0u128;
     let mut unknown_loss = false;
@@ -425,8 +425,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                         overflow_after |= r.t_ns > 0;
                     }
                 }
-                if nearest_gap.is_none_or(|(t, _)| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
-                    nearest_gap = Some((r.t_ns, r.op));
+                if nearest_gap.is_none_or(|gap| r.t_ns.unsigned_abs() < gap.t_ns.unsigned_abs()) {
+                    nearest_gap = Some(r);
                 }
                 if let Some(lost) = r.lost {
                     known_losses += u128::from(lost);
@@ -633,7 +633,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         ));
     }
     let link_note = match (removed, added, nearest_gap, removal, addition) {
-        (_, _, Some((time, op)), _, _) => {
+        (_, _, Some(gap), _, _) => {
+            let row_note = if gaps > 1 {
+                let count = gap
+                    .lost
+                    .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+                format!(" The lost event count for that row is {count}.")
+            } else {
+                String::new()
+            };
             let lost_gaps = gaps - overflow_gaps;
             let total = match (unknown_loss, known_losses) {
                 (false, n) => n.to_string(),
@@ -642,9 +650,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 (true, n) => format!("unknown. At least {n} events were lost"),
             };
             format!(
-                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {:.6} ms (`{}`) in timeline.csv. Gaps prevent a reliable link interval estimate.",
-                time as f64 / 1e6,
-                json!(op).as_str().unwrap()
+                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {} ms (`{}`) in timeline.csv.{row_note} Gaps prevent a reliable link interval estimate.",
+                milliseconds(gap.t_ns),
+                json!(gap.op).as_str().unwrap()
             )
         }
         (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && new.t_ns < old.t_ns => {
@@ -1517,6 +1525,7 @@ mod tests {
         let unknown = report(&[gap, mark]);
         assert!(unknown.contains("0 link removals, 0 additions, 1 gap."));
         assert!(!unknown.contains("At least"));
+        assert!(!unknown.contains("lost event count for that row"));
         assert!(complete.contains("For links from A2 to A3, the observed interval"));
         assert!(complete.contains("800.000001 ms"));
         assert!(complete.contains("from -800.000000 ms to 0.000001 ms"));
@@ -2138,19 +2147,25 @@ mod tests {
         let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
             "actual_ns":[-1000000000,1000000000],"stats_available":false,"gaps":2,"stop":"complete"});
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
-        let before = Record::new(-2, Kind::Gap, Op::Overflow, 0);
+        let mut before = Record::new(-2, Kind::Gap, Op::Overflow, 0);
+        before.lost = Some(7);
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        for (time, expected, op) in [
-            (0, "0.000000", "lost"),
-            (1, "0.000001", "lost"),
-            (2, "-0.000002", "overflow"),
-            (3, "-0.000002", "overflow"),
+        for (time, expected, op, lost, nearest) in [
+            (0, "0.000000", "lost", Some(0), "0"),
+            (1, "0.000001", "lost", None, "unknown"),
+            (2, "-0.000002", "overflow", Some(3), "7"),
+            (3, "-0.000002", "overflow", None, "7"),
         ] {
             let mut after = Record::new(time, Kind::Gap, Op::Lost, 0);
             after.seq = 1;
+            after.lost = lost;
             let rows = format!("{}\n{}\n{}\n", json!(before), json!(mark), json!(after));
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
+            assert!(
+                report.contains(&format!("The lost event count for that row is {nearest}.")),
+                "{report}"
+            );
             assert!(
                 report.contains(&format!(
                     "gap row nearest the mark is at {expected} ms (`{op}`)"
