@@ -117,13 +117,24 @@ fn target_errors_explain_how_to_select_one_node() {
     });
     let snapshot = serde_json::json!(nodes).to_string();
     for command in ["doctor", "diagnose --out cuts"] {
-        for (target, count, hint) in [
-            ("missing", 0, "naberius doctor"),
-            ("app", 2, "--target serial:41"),
+        for (data, target, count, hint) in [
+            (
+                r#"[{"id":0,"type":"PipeWire:Interface:Core"}]"#,
+                "app",
+                0,
+                "No nodes are visible",
+            ),
+            (
+                snapshot.as_str(),
+                "missing",
+                0,
+                "No matching node. Run naberius doctor",
+            ),
+            (snapshot.as_str(), "app", 2, "--target serial:41"),
         ] {
             let output = cli()
                 .current_dir(root.path())
-                .env("TEST_SNAPSHOT", &snapshot)
+                .env("TEST_SNAPSHOT", data)
                 .env("XDG_RUNTIME_DIR", root.path())
                 .args(command.split_whitespace())
                 .args(["--target", target, "--json"])

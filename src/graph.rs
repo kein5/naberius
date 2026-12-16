@@ -226,6 +226,9 @@ impl Graph {
             })
             .collect();
         let hint = match (target, nodes.as_slice()) {
+            (_, []) if counts.is_empty() => Some(
+                "No nodes are visible. Run naberius doctor in the same PipeWire session as the app while it is using audio.".to_owned(),
+            ),
             (Some(_), []) => {
                 Some("No matching node. Run naberius doctor to list available nodes.".to_owned())
             }

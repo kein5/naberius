@@ -248,6 +248,11 @@ fn doctor_requires_registry_state_before_reporting_a_connection() {
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(payload["result"]["connected"], true);
     assert!(payload["result"]["nodes"].as_array().unwrap().is_empty());
+    let hint = payload["result"]["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("No nodes") && hint.contains("using audio"),
+        "{hint}"
+    );
 }
 
 #[test]
