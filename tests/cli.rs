@@ -389,3 +389,49 @@ fn bench_run_requires_nonblank_identifiers_before_checking_availability() {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn malformed_mark_replies_leave_acceptance_unconfirmed() {
+    use std::io::{Read, Write};
+    use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
+    use std::time::Duration;
+
+    let runtime = tempfile::tempdir().unwrap();
+    let dir = runtime.path().join("naberius");
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    for reply in [
+        r#"[1,[-1000000000,0]]"#,
+        r#"["PRIVATE-rejection"]"#,
+        r#"{"mark_id":1,"requested_ns":[-1000000000,0],"error":"PRIVATE-conflict"}"#,
+        r#"{"mark_id":1,"requested_ns":[-1000000000,0]}PRIVATE-trailing"#,
+        r#"{"error":"PRIVATE-truncated"#,
+    ] {
+        let path = dir.join("42.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = String::new();
+            stream.read_to_string(&mut request).unwrap();
+            assert_eq!(request, "1 dropout\n");
+            stream.write_all(reply.as_bytes()).unwrap();
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("XDG_RUNTIME_DIR", runtime.path())
+            .args(["mark", "--event", "dropout", "--session", "42", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(error.contains("Invalid mark reply") && error.contains("Saved mark"));
+        assert!(payload.get("result").is_none());
+        assert!(!payload.to_string().contains("PRIVATE"));
+        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+        server.join().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+}
