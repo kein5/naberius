@@ -486,3 +486,31 @@ fn doctor_reports_only_refused_session_sockets_without_removing_them() {
     fs::set_permissions(&sessions, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(inspect().is_null());
 }
+
+#[test]
+fn doctor_times_out_and_reaps_an_unresponsive_dump() {
+    check_dump_timeout("exec /bin/sleep 7");
+}
+
+#[test]
+fn doctor_times_out_when_the_dump_closes_stdout_but_keeps_running() {
+    check_dump_timeout("exec /bin/sleep 7 >&-");
+}
+
+fn check_dump_timeout(stall: &str) {
+    let root = mock_dump(&format!("echo $$ >dump.pid\necho PRIVATE\n{stall}"));
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .current_dir(root.path())
+        .env("PATH", root.path())
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(error.contains("Timed out") && error.contains("pw-dump -N"));
+    assert!(!error.contains("PRIVATE"));
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+    let pid = fs::read_to_string(root.path().join("dump.pid")).unwrap();
+    assert!(!std::path::Path::new("/proc").join(pid.trim()).exists());
+}

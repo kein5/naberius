@@ -44,20 +44,58 @@ fn pw_dump_error(err: io::Error) -> (u8, String) {
 }
 
 const SECOND: i64 = 1_000_000_000;
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
+    let mut child = Monitor(
+        pw_dump_command()
+            .arg("-N")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(pw_dump_error)?,
+    );
+    // Drain the pipe while pw-dump runs. Either EOF or process exit can come first.
+    let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
+    let mut stdout = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = tx.send(result);
+    });
+    let timeout = || {
+        precondition(
+            "Timed out waiting for pw-dump -N. Check the PipeWire connection and retry naberius doctor.",
+        )
+    };
+    let bytes = rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .map_err(|err| match err {
+            mpsc::RecvTimeoutError::Timeout => timeout(),
+            mpsc::RecvTimeoutError::Disconnected => failed("Could not read the PipeWire snapshot."),
+        })?
+        .map_err(failed)?;
+    loop {
+        if let Some(status) = child.0.try_wait().map_err(failed)? {
+            if status.success() {
+                return Ok(bytes);
+            }
+            return Err(precondition(format!(
+                "pw-dump -N failed ({status}). Run pw-dump -N in the same session to check the PipeWire connection."
+            )));
+        }
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or_else(timeout)?;
+        thread::sleep(remaining.min(Duration::from_millis(5)));
+    }
+}
 
 pub fn doctor(target: Option<&str>) -> crate::Outcome {
-    let output = pw_dump_command()
-        .arg("-N")
-        .output()
-        .map_err(pw_dump_error)?;
-    if !output.status.success() {
-        return Err(precondition(format!(
-            "pw-dump -N failed ({}). Run pw-dump -N in the same session to check the PipeWire connection.",
-            output.status
-        )));
-    }
+    let bytes = doctor_snapshot()?;
     let mut graph = Graph::default();
-    let snapshot: Vec<Value> = serde_json::from_slice(&output.stdout).map_err(|err| {
+    let snapshot: Vec<Value> = serde_json::from_slice(&bytes).map_err(|err| {
         // Serde type errors can quote private values from the snapshot.
         failed(format!(
             "Invalid PipeWire snapshot from pw-dump at line {}, column {}. Check that pw-dump -N returns a JSON array.",
@@ -665,7 +703,7 @@ fn initial_graph(
     overflow: &AtomicBool,
 ) -> Result<Graph, (u8, String)> {
     let mut graph = Graph::default();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
     loop {
         let remaining = deadline
             .checked_duration_since(Instant::now())
