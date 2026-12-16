@@ -118,6 +118,9 @@ fn run() -> io::Result<ExitCode> {
         if let Some(selection) = details.target_selection {
             payload["target_selection"] = selection;
         }
+        if let Some(ids) = details.available_session_ids {
+            payload["available_session_ids"] = Value::from_iter(ids);
+        }
         if let Some(ids) = details.saved_mark_ids {
             payload["saved_mark_ids"] = Value::from_iter(ids);
         }

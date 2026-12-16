@@ -82,6 +82,7 @@ pub(crate) enum Inspector {
 
 #[derive(Default)]
 pub(crate) struct Details {
+    pub available_session_ids: Option<Vec<u32>>,
     pub saved_mark_ids: Option<Vec<u64>>,
     pub target_selection: Option<serde_json::Value>,
 }
@@ -102,7 +103,7 @@ impl Inspector {
                 out,
             } => crate::monitor::diagnose(target, before, after, out, details),
             #[cfg(target_os = "linux")]
-            Self::Mark { session, .. } => crate::monitor::mark(session),
+            Self::Mark { session, .. } => crate::monitor::mark(session, details),
             #[cfg(not(target_os = "linux"))]
             _ => {
                 let _ = details;
