@@ -140,3 +140,31 @@ for id in {1..4}; do
     END { exit (bad || count != 4) }'
 done
 check_audio_state
+
+# With two live monitors, probing the sockets must not mark either session.
+"$bin" diagnose --target app --out "$out/first" &
+first=$!
+"$bin" diagnose --target app --out "$out/second" &
+second=$!
+for i in {1..100}; do
+  [[ -d $out/first && -d $out/second ]] && break
+  sleep .05
+done
+[[ -d $out/first && -d $out/second ]]
+status=0
+"$bin" mark --event dropout 2>"$out/ambiguous" || status=$?
+test "$status" = 4
+ids="$first, $second"
+if (( first > second )); then ids="$second, $first"; fi
+[[ $(<"$out/ambiguous") == *"--session (available IDs: $ids)" ]]
+"$bin" mark --event dropout --session "$second"
+kill -INT "$first" "$second"
+for pid in "$first" "$second"; do
+  status=0
+  wait "$pid" || status=$?
+  test "$status" = 130
+done
+test -z "$(ls -A "$out/first")"
+test -f "$out/second/1/manifest.json"
+test ! -e "$out/second/2"
+check_audio_state
