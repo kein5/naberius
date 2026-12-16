@@ -651,20 +651,29 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 milliseconds(old.t_ns)
             )
         }
-        (1, 1, None, Some(old), Some(new))
-            if old.epoch == new.epoch && old.t_ns < new.t_ns && old.to == new.to =>
-        {
+        (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && old.t_ns < new.t_ns => {
             let alias = |id| aliases[&(old.epoch, id)];
-            match (old.from, new.from, old.to) {
-                (Some(from), Some(next), Some(to)) if from == next => format!(
-                    "\n\nFor links from A{} to A{}, the observed interval between removal and addition was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
+            match (old.from, new.from, old.to, new.to) {
+                (Some(from), Some(next), Some(to), Some(dest)) if from == next && to == dest => {
+                    format!(
+                        "\n\nFor links from A{} to A{}, the observed interval between removal and addition was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
+                        alias(from),
+                        alias(to),
+                        (new.t_ns - old.t_ns) as f64 / 1e6,
+                        old.t_ns as f64 / 1e6,
+                        new.t_ns as f64 / 1e6
+                    )
+                }
+                (Some(from), Some(next), Some(to), Some(dest)) if from == next => format!(
+                    "\n\nThe timeline records a link removal from A{} to A{} at {} ms and a link addition from A{} to A{} at {} ms.",
                     alias(from),
                     alias(to),
-                    (new.t_ns - old.t_ns) as f64 / 1e6,
-                    old.t_ns as f64 / 1e6,
-                    new.t_ns as f64 / 1e6
+                    milliseconds(old.t_ns),
+                    alias(next),
+                    alias(dest),
+                    milliseconds(new.t_ns)
                 ),
-                (Some(from), Some(next), Some(to)) => {
+                (Some(from), Some(next), Some(to), Some(dest)) if to == dest => {
                     format!(
                         "\n\nThe link from A{} to A{} was removed at {:.6} ms. A link from A{} to A{} was then added at {:.6} ms.",
                         alias(from),
@@ -1495,6 +1504,15 @@ mod tests {
             "{switched}"
         );
         assert!(!switched.contains("observed interval"));
+        let other_destination = Record { to: Some(6), ..add };
+        let redirected = report(&[remove, mark, other_destination]);
+        assert!(redirected.contains(
+            "The timeline records a link removal from A2 to A3 at -800.000000 ms and a link addition from A2 to A5 at 0.000001 ms."
+        ), "{redirected}");
+        assert!(!redirected.contains("no subsequent addition"));
+        assert!(!redirected.contains("same timestamp"));
+        assert!(!redirected.contains("observed interval"));
+        assert!(!redirected.contains("was then added"));
         assert!(!complete.contains("was then added"));
         for (first, second) in [(remove, add), (add, remove), (remove, other_source)] {
             let tied = report(&[
@@ -1569,7 +1587,16 @@ mod tests {
                 },
             ],
             vec![remove, Record { t_ns: -1, ..add }, mark, other_source],
-            vec![remove, mark, Record { to: Some(6), ..add }],
+            vec![remove, gap, mark, other_destination],
+            vec![remove, mark, Record { to: None, ..add }],
+            vec![
+                remove,
+                mark,
+                Record {
+                    epoch: 2,
+                    ..other_destination
+                },
+            ],
             vec![remove, mark, Record { epoch: 2, ..add }],
             vec![unknown(remove), mark, unknown(add)],
             vec![early_add, gap, mark, late_remove],
@@ -1586,6 +1613,7 @@ mod tests {
             vec![remove, Record { t_ns: -1, ..add }, mark, add],
         ] {
             let body = report(&rows);
+            assert!(!body.contains("a link removal from"), "{rows:?}");
             assert!(!body.contains("no subsequent addition"), "{rows:?}");
             assert!(!body.contains("same timestamp"), "{rows:?}");
             assert!(!body.contains("observed interval"), "{rows:?}");
