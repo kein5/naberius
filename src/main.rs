@@ -113,7 +113,6 @@ fn run() -> io::Result<ExitCode> {
             code
         }
     };
-    let mut out = io::BufWriter::new(io::stdout().lock());
     if cli.json {
         if let Some(selection) = details.target_selection {
             payload["target_selection"] = selection;
@@ -124,6 +123,20 @@ fn run() -> io::Result<ExitCode> {
         if let Some(ids) = details.saved_mark_ids {
             payload["saved_mark_ids"] = Value::from_iter(ids);
         }
+    }
+    write_output(&payload, cli.json).inspect_err(|_| {
+        if let Some(id) = payload["result"]["mark_id"].as_u64() {
+            diagnostic(format_args!(
+                "Accepted mark {id}. Wait for 'Saved mark {id}' in naberius diagnose. Do not repeat this mark."
+            ));
+        }
+    })?;
+    Ok(code.into())
+}
+
+fn write_output(payload: &Value, json: bool) -> io::Result<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    if json {
         writeln!(out, "{payload}")?;
     } else if let Some(entries) = payload["result"]["entries"].as_array() {
         writeln!(
@@ -139,8 +152,7 @@ fn run() -> io::Result<ExitCode> {
                 entry["bytes"]
             )?;
         }
-    } else if code == 0 {
-        let result = &payload["result"];
+    } else if let Some(result) = payload.get("result") {
         if let (Some(id), Some(start), Some(end)) = (
             result["mark_id"].as_u64(),
             result["requested_ns"][0].as_i64(),
@@ -176,6 +188,5 @@ fn run() -> io::Result<ExitCode> {
             writeln!(out, "{result:#}")?;
         }
     }
-    out.flush()?;
-    Ok(code.into())
+    out.flush()
 }
