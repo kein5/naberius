@@ -102,11 +102,19 @@ impl Graph {
             };
             let info = &item["info"];
             let p = &info["props"];
+            self.forget_default_metadata(id);
             let Some(serial) = p["object.serial"].as_u64() else {
+                // A new interface invalidates the old owner even before we can track its replacement.
+                if self
+                    .objects
+                    .get(&id)
+                    .is_some_and(|old| old.row.kind != kind)
+                {
+                    self.objects.remove(&id);
+                }
                 continue;
             };
             has_registry_state = true;
-            self.forget_default_metadata(id);
             let mut row = if let Some(old) = self
                 .objects
                 .get(&id)
@@ -459,6 +467,37 @@ mod tests {
         let restored = changes.iter().find(|r| r.kind == Kind::Node).unwrap();
         assert_ne!(restored.object_id, original);
         assert_eq!(restored.generation, 2);
+    }
+
+    #[test]
+    fn a_serialless_interface_change_retires_only_incompatible_state() {
+        let mut graph = Graph::default();
+        graph.update(vec![
+            node(1),
+            json!({"id":2,"type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]}),
+        ]);
+        let original = graph.identity(1).unwrap();
+        graph.changes(1, 0, true);
+
+        assert!(!graph.update(vec![json!({"id":1,"type":"PipeWire:Interface:Node"})]));
+        assert_eq!(graph.identity(1), Some(original));
+        assert!(graph.changes(1, 1, false).is_empty());
+
+        assert!(!graph.update(vec![
+            json!({"id":1,"type":"PipeWire:Interface:Port"}),
+            json!({"id":2,"type":"PipeWire:Interface:Link","info":{"props":{"object.serial":"bad"}}}),
+        ]));
+        assert_eq!(graph.identity(1), None);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        let changes = graph.changes(1, 2, false);
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().all(|r| r.op == Op::Remove));
+
+        graph.update(vec![node(1)]);
+        assert_ne!(graph.identity(1).unwrap(), original);
+        assert_eq!(graph.changes(1, 3, false)[0].generation, 2);
     }
 
     #[test]
