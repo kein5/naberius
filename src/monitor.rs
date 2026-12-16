@@ -102,8 +102,21 @@ fn session_directory(create: bool) -> io::Result<PathBuf> {
         return Err(session_error(e));
     }
     let meta = path.symlink_metadata().map_err(session_error)?;
-    if !meta.is_dir() || meta.uid() != getuid().as_raw() || meta.mode() & 0o777 != 0o700 {
-        return Err(io::Error::other("unsafe session directory"));
+    let unsafe_dir = |reason: &str| {
+        io::Error::other(format!(
+            "unsafe session directory: $XDG_RUNTIME_DIR/naberius {reason}"
+        ))
+    };
+    if !meta.is_dir() {
+        return Err(unsafe_dir(
+            "must be a directory and cannot be a symbolic link.",
+        ));
+    }
+    if meta.uid() != getuid().as_raw() {
+        return Err(unsafe_dir("must be owned by the current user."));
+    }
+    if meta.mode() & 0o777 != 0o700 {
+        return Err(unsafe_dir("must have permissions 0700."));
     }
     Ok(path)
 }
