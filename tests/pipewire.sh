@@ -32,7 +32,7 @@ check_default() {
   [[ $snapshot == *'"default_input":"mic"'* ]] || { echo "Unexpected default input" >&2; return 1; }
 }
 check_default
-"$bin" diagnose --target app --after 1s --out "$out" &
+"$bin" diagnose --target app --after 1s --out "$out" 2>"$XDG_RUNTIME_DIR/completed-progress" &
 pid=$!
 for i in {1..100};do test -d "$out" && break; sleep .05;done
 test -d "$out"
@@ -44,7 +44,10 @@ pw-link second:capture_MONO app:playback_MONO
 for i in {1..100}; do test -d "$out/1" && break; sleep .05; done
 test -d "$out/1"
 kill -INT "$pid"
-wait "$pid" || test "$?" = 130
+status=0
+wait "$pid" || status=$?
+test "$status" = 130
+grep -Fxq 'interrupted; saved marks [1]' "$XDG_RUNTIME_DIR/completed-progress"
 "$bin" report "$out/1" --redact --out "$out/test.zip"
 manifest=$(unzip -p "$out/test.zip" manifest.json)
 [[ $manifest == *'"stop":"complete"'* ]]
