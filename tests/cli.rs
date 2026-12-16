@@ -160,7 +160,7 @@ fn report_guides_users_to_a_complete_capture_directory() {
     };
     check_input("PRIVATE-missing/1", "Capture directory not found");
     #[cfg(target_os = "linux")]
-    check_input(&"PRIVATE".repeat(100), "Could not open manifest.json");
+    check_input(&"PRIVATE".repeat(100), "shorter path");
     check_input(".", "Missing manifest.json");
     let manifest = dir.path().join("manifest.json");
     std::fs::create_dir(&manifest).unwrap();

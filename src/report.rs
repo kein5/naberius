@@ -197,6 +197,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let open = |name: &str| {
         let path = dir.join(name);
         open_capture_file(&path, name).map_err(|err| {
+            #[cfg(target_os = "linux")]
+            if err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) {
+                return io::Error::new(
+                    err.kind(),
+                    "The capture path is too long. Use a shorter path to the directory for a single saved mark (e.g. ./cuts/1).",
+                );
+            }
             // Opening a child of a regular file can also return NotFound on Windows.
             let directory = dir.metadata();
             if err.kind() == io::ErrorKind::NotADirectory || directory.as_ref().is_ok_and(|m| m.is_file()) {
