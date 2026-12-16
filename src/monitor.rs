@@ -346,6 +346,16 @@ impl Read for MarkReplyReader {
     }
 }
 
+fn valid_rejection(reason: &str) -> bool {
+    // Unicode line separators and bidi controls are outside char::is_control.
+    !reason.trim().is_empty()
+        && !reason.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{2028}' | '\u{2029}' | '\u{061c}' | '\u{200e}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
+
 fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     const LIMIT: u64 = 1024;
     let unconfirmed = |reason: &str| {
@@ -369,11 +379,7 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     }
     let reply: MarkReply = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
     match reply {
-        MarkReply::Rejected { error }
-            if !error.trim().is_empty() && !error.chars().any(char::is_control) =>
-        {
-            Err(precondition(error))
-        }
+        MarkReply::Rejected { error } if valid_rejection(&error) => Err(precondition(error)),
         MarkReply::Accepted {
             mark_id,
             requested_ns,
@@ -1085,7 +1091,24 @@ mod tests {
 
     #[test]
     fn invalid_rejection_reasons_do_not_reach_the_terminal() {
-        for reason in ["", "   ", "bad\nreply", "\u{1b}[31mSECRET"] {
+        for reason in ["マークを受け付けられませんでした", "تعذر تسجيل العلامة"]
+        {
+            let reply = json!({"error":reason}).to_string();
+            assert_eq!(read_mark_reply(reply.as_bytes()), Err(precondition(reason)));
+        }
+
+        for reason in [
+            "",
+            "   ",
+            "bad\nreply",
+            "\u{1b}[31mSECRET",
+            "bad\u{2028}SECRET",
+            "bad\u{2029}SECRET",
+            "\u{202e}SECRET",
+            "\u{2066}SECRET\u{2069}",
+            "\u{200f}SECRET",
+            "\u{061c}SECRET",
+        ] {
             let reply = json!({"error":reason}).to_string();
             let (code, message) = read_mark_reply(reply.as_bytes()).unwrap_err();
             assert_eq!(code, 1);
