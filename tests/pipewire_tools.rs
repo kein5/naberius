@@ -355,12 +355,14 @@ fn diagnose_preserves_existing_outputs_and_explains_how_to_retry() {
     fs::create_dir(root.path().join("cuts")).unwrap();
     let saved = root.path().join("cuts/saved");
     fs::write(&saved, "original").unwrap();
+    std::os::unix::fs::symlink("PRIVATE-loop", root.path().join("PRIVATE-loop")).unwrap();
     let long_name = "PRIVATE".repeat(40);
     let mut cases = vec![
         (long_name.as_str(), "shorter"),
         ("cuts", "new directory"),
         ("cuts/saved", "new directory"),
         ("missing/cuts", "existing parent directory"),
+        ("PRIVATE-loop/cuts", "symbolic link"),
         ("cuts/saved/nested", "existing parent directory"),
     ];
     // Root can create directories despite the missing write bits.

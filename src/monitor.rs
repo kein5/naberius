@@ -1060,6 +1060,9 @@ pub fn diagnose(
         .mode(0o700)
         .create(&out)
         .map_err(|err| match err.kind() {
+            _ if err.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {
+                failed("Could not create the output directory because the path follows too many symbolic links. Use --out to specify a new directory under a directly accessible parent (e.g. --out ./cuts).")
+            }
             io::ErrorKind::AlreadyExists => {
                 failed("The output already exists. Choose a new directory with --out.")
             }
