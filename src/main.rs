@@ -109,11 +109,9 @@ fn run() -> io::Result<ExitCode> {
             code
         }
     };
-    let mut out = io::stdout().lock();
+    let mut out = io::BufWriter::new(io::stdout().lock());
     if cli.json {
-        let mut buffered = io::BufWriter::new(&mut out);
-        writeln!(buffered, "{payload}")?;
-        buffered.flush()?;
+        writeln!(out, "{payload}")?;
     } else if code == 0 {
         if let Some(files) = payload["result"]["files"].as_object() {
             for (name, body) in files {
@@ -124,5 +122,6 @@ fn run() -> io::Result<ExitCode> {
             writeln!(out, "{:#}", payload["result"])?;
         }
     }
+    out.flush()?;
     Ok(code.into())
 }
