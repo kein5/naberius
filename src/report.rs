@@ -216,6 +216,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                         "Missing {name}. Use the directory for a single saved mark (e.g. ./cuts/1)."
                     ),
                 )
+            } else if err.raw_os_error().is_some() {
+                io::Error::new(
+                    err.kind(),
+                    format!(
+                        "Could not open {name} ({err}). Check the path to the directory for a single saved mark."
+                    ),
+                )
             } else {
                 err
             }
