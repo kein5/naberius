@@ -49,7 +49,7 @@ If `--target` matches no nodes or several nodes, `doctor` and `diagnose` exit wi
 
 After a forced exit, check `remnants.refused_session_ids` in the `doctor` output. It lists session sockets that refused a connection during the check. An empty list means none refused. If `remnants` is `null`, read `remnants_error` to see why `doctor` could not complete the check. The check sends no marks and removes no sockets.
 
-**1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory.
+**1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory. If `doctor --target` warns that another node shares the serial, use the same application or node name with `diagnose --target`.
 
 ```sh
 target/debug/naberius diagnose --target serial:49 --out ./cuts

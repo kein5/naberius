@@ -239,9 +239,16 @@ impl Graph {
             (Some(_), []) => {
                 Some("No matching node. Run naberius doctor to list available nodes.".to_owned())
             }
-            (Some(_), [_]) if links.is_empty() => Some(
-                "No incoming links are visible for this node. Check the app's input selection and run naberius doctor again while the app is using that input.".to_owned(),
-            ),
+            (Some(_), [(_, node)]) => {
+                let mut advice = Vec::new();
+                if counts[&node.serial] > 1 {
+                    advice.push("Another node shares this serial. Use the same --target name with naberius diagnose.");
+                }
+                if links.is_empty() {
+                    advice.push("No incoming links are visible for this node. Check the app's input selection and run naberius doctor again while the app is using that input.");
+                }
+                (!advice.is_empty()).then(|| advice.join(" "))
+            }
             (Some(_), [_, _, ..]) => {
                 Some(
                     match nodes.iter().find(|(_, node)| counts[&node.serial] == 1) {
@@ -1214,6 +1221,33 @@ mod tests {
             assert_eq!(all["links"], selected["links"]);
             assert!(!all.to_string().contains("PRIVATE"));
         }
+    }
+
+    #[test]
+    fn doctor_warns_when_a_unique_name_selects_a_shared_serial() {
+        let mut graph = Graph::default();
+        let mut target = node(2);
+        target["info"]["props"]["application.name"] = json!("PRIVATE");
+        let mut other = node(4);
+        other["info"]["props"]["object.serial"] = json!(102);
+        graph.update([node(1), target, other]);
+        assert_eq!(graph.unique_target("PRIVATE"), Some(2));
+        assert_eq!(graph.unique_target("serial:102"), None);
+        for linked in [false, true] {
+            if linked {
+                graph.update([link(3, 1, 2)]);
+            }
+            let report = graph.doctor(Some("PRIVATE"));
+            let hint = report["hint"].as_str().unwrap();
+            assert!(
+                hint.contains("same --target") && hint.contains("serial"),
+                "{hint}"
+            );
+            assert!(!hint.contains("PRIVATE"));
+            assert_eq!(hint.contains("No incoming links"), !linked);
+        }
+        graph.update([json!({"id":4,"info":null})]);
+        assert!(graph.doctor(Some("PRIVATE")).get("hint").is_none());
     }
 
     #[test]
