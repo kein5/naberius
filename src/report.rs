@@ -524,6 +524,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "No link removal was recorded in this window. The cause remains unknown.",
             if path_error {
                 "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
+            } else if default_updates > 0 {
+                "Check whether the app follows the default input or uses a specific device. Compare the default and link rows near the mark in timeline.csv."
             } else {
                 "Check node states and link states near the mark in timeline.csv."
             },
@@ -942,10 +944,15 @@ mod tests {
         let default = |time, op| Record::new(time, Kind::Default, op, 0);
         let change = default(-1, Op::Change);
         let no_removal = "No link removal was recorded";
+        let error = Record {
+            state: Some(State::Error),
+            ..Record::new(-2, Kind::Node, Op::Change, 2)
+        };
         for (rows, gaps, updates, expected) in [
             (vec![mark], 0, 0, no_removal),
             (vec![default(-2, Op::Snapshot), mark], 0, 0, no_removal),
             (vec![change, mark], 0, 1, no_removal),
+            (vec![error, change, mark], 0, 1, "Check the error rows"),
             (vec![removed, mark], 0, 0, "Compare the removed link"),
             (
                 vec![default(-2, Op::Add), default(-1, Op::Remove), mark],
@@ -978,6 +985,11 @@ mod tests {
             let shared = files(root).unwrap();
             let report = &shared["report.md"];
             assert!(report.contains(expected), "{expected}");
+            assert_eq!(
+                report.contains("follows the default input"),
+                updates > 0 && expected == no_removal,
+                "{report}"
+            );
             let note = "to the default input reference";
             if updates == 0 {
                 assert!(!report.contains(note));
