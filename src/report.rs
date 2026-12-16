@@ -575,6 +575,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
+            if interval.is_some_and(|ns| ns > time - lo) {
+                note.push_str(" This CPU sample includes time before the saved window.");
+            }
         }
         if let Some((bytes, time)) = highest_memory {
             write!(
@@ -840,6 +843,36 @@ mod tests {
         );
         assert_eq!(rows.next().unwrap(), "-0.000001,gap,,,,overflow,2,,,,,");
         assert_eq!(rows.next().unwrap(), "0.000000,mark,,,,dropout,,,,,,");
+    }
+
+    #[test]
+    fn peak_cpu_interval_is_compared_with_the_saved_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-500000000,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let mut sample = Record::new(-100_000_000, Kind::Load, Op::Sample, 0);
+        sample.cpu_permille = Some(800);
+        for (interval, outside) in [
+            (None, false),
+            (Some(399_999_999), false),
+            (Some(400_000_000), false),
+            (Some(400_000_001), true),
+            (Some(i64::MAX), true),
+        ] {
+            sample.interval_ns = interval;
+            let rows = format!("{}\n{}\n", json!(sample), json!(mark));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert!(report.contains("Highest observed host CPU usage was 80.0%"));
+            assert_eq!(
+                report.contains("This CPU sample includes time before the saved window."),
+                outside,
+                "{interval:?}"
+            );
+        }
     }
 
     #[test]
