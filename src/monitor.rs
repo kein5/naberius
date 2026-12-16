@@ -1010,6 +1010,60 @@ mod tests {
     }
 
     #[test]
+    fn exported_full_window_keeps_the_mark_and_counts_loss_on_both_sides() {
+        use crate::recorder::LIMIT;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::new(0, SECOND, SECOND);
+        for t in 0..=LIMIT {
+            recorder.push(Record::new(t as i64, Kind::Node, Op::Change, 1));
+        }
+        recorder.mark(SECOND).unwrap();
+        for t in [SECOND + 1, SECOND + 2] {
+            recorder.push(Record::new(t, Kind::Node, Op::Change, 1));
+        }
+        save_windows(
+            &mut recorder,
+            2 * SECOND + 1,
+            None,
+            dir.path(),
+            Some(1),
+            [-SECOND, SECOND],
+            &mut Vec::new(),
+        )
+        .unwrap();
+
+        let path = dir.path().join("report.zip");
+        crate::report::run(&dir.path().join("1"), Some(&path)).unwrap();
+        let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
+        let mut read = |name| {
+            let mut text = String::new();
+            archive
+                .by_name(name)
+                .unwrap()
+                .read_to_string(&mut text)
+                .unwrap();
+            text
+        };
+        // Four early rows make room for the leading gap, the mark and its successor.
+        // The second post-mark update displaces the first, leaving a trailing gap.
+        let manifest: Value = serde_json::from_str(&read("manifest.json")).unwrap();
+        assert_eq!(manifest["gaps"], 2);
+        assert_eq!(manifest["stop"], "complete");
+        assert_eq!(manifest["actual_ns"], json!([4 - SECOND, 1]));
+        let timeline = read("timeline.csv");
+        let mut rows = timeline.lines();
+        rows.next().unwrap(); // CSV header
+        assert_eq!(rows.next(), Some("-999.999996,gap,,,,overflow,4,,,,,"));
+        assert_eq!(rows.next_back(), Some("0.000001,gap,,,,overflow,2,,,,,"));
+        assert_eq!(rows.next_back(), Some("0.000000,mark,,,,dropout,,,,,,"));
+        assert_eq!(rows.count(), LIMIT - 3);
+        let report = read("report.md");
+        assert!(report.contains("The total number of lost events is 6."));
+        assert!(report.contains("Partial window."));
+    }
+
+    #[test]
     fn saved_gap_count_tracks_rows_even_when_loss_counts_are_unknown() {
         let dir = tempfile::tempdir().unwrap();
         let mut recorder = Recorder::new(0, SECOND, SECOND);
