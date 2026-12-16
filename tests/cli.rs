@@ -354,3 +354,36 @@ fn preview_summarizes_shared_files_and_exclusions_before_their_contents() {
         assert!(text.contains(&format!("--- {name} ---\n{body}")));
     }
 }
+
+#[test]
+fn bench_run_requires_nonblank_identifiers_before_checking_availability() {
+    let run = |values: [&str; 3]| {
+        Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args([
+                "bench", "run", "scenario", "--target", "app", "--out", "unused", "--json",
+            ])
+            .args([
+                "--version",
+                values[0],
+                "--model",
+                values[1],
+                "--settings-id",
+                values[2],
+            ])
+            .output()
+            .unwrap()
+    };
+    let valid = ["1.0 beta", "音声 model", "default"];
+    assert_eq!(run(valid).status.code(), Some(4));
+    for (index, flag) in ["--version", "--model", "--settings-id"].iter().enumerate() {
+        for blank in ["", "  ", "　"] {
+            let mut values = valid;
+            values[index] = blank;
+            let output = run(values);
+            assert_eq!(output.status.code(), Some(2), "{flag} {blank:?}");
+            assert!(String::from_utf8_lossy(&output.stderr).contains(flag));
+            let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(json["error"], "Invalid arguments");
+        }
+    }
+}
