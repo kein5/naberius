@@ -128,7 +128,13 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
                 assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe);
             }
         }
-        Stop::ReplaceTarget => writeln!(input, "{}", batch(42)).unwrap(),
+        Stop::ReplaceTarget => {
+            // The monitor can exit as soon as it reads the closing bracket.
+            // Send the small batch in one pipe write with no trailing newline.
+            input
+                .write_all(&serde_json::to_vec(&batch(42)).unwrap())
+                .unwrap();
+        }
         Stop::Interrupt => kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap(),
     }
     let input = (!matches!(stop, Stop::Burst)).then_some(input);
