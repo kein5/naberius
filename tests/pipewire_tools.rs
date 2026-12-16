@@ -3,27 +3,34 @@
 use std::{fs, process::Command};
 
 #[test]
-fn missing_pw_dump_identifies_the_required_tool() {
+fn pw_dump_startup_errors_distinguish_missing_and_non_executable_tools() {
     let root = tempfile::tempdir().unwrap();
-    for command in ["doctor", "diagnose --target app --out cuts"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
-            .current_dir(root.path())
-            .env("PATH", root.path())
-            .env("XDG_RUNTIME_DIR", root.path())
-            .args(command.split_whitespace())
-            .arg("--json")
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(1));
-        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        let error = payload["error"].as_str().unwrap();
-        assert!(
-            error.contains("pw-dump") && error.contains("PATH"),
-            "{error}"
-        );
-        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
-    }
+    let check = |hint: &str, expected_files: usize| {
+        for command in ["doctor", "diagnose --target app --out cuts"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+                .current_dir(root.path())
+                .env("PATH", root.path())
+                .env("XDG_RUNTIME_DIR", root.path())
+                .args(command.split_whitespace())
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let error = payload["error"].as_str().unwrap();
+            assert!(
+                error.contains("pw-dump") && error.contains("PATH") && error.contains(hint),
+                "{error}"
+            );
+            assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), expected_files);
+        }
+    };
+    check("Install", 0);
+    let tool = root.path().join("pw-dump");
+    fs::write(&tool, "PRIVATE").unwrap();
+    check("execute permission", 1);
+    assert_eq!(fs::read_to_string(tool).unwrap(), "PRIVATE");
 }
 
 // Keep the executable read-only while parallel tests write their own responses.
