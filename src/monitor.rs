@@ -667,6 +667,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
                 failed("Could not create the output directory. Choose a new path with --out under an existing parent directory.")
             }
+            io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
+                failed(format!("Could not create the output directory ({err}). Choose a new path with --out under a writable parent directory."))
+            }
             _ => failed(err),
         })?;
     crate::diagnostic(format_args!("Ready, session {session}"));
