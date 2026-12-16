@@ -117,7 +117,7 @@ If the window contains no load samples, CPU and memory usage are unknown. If the
 
 When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Use those times to find the samples in `timeline.csv`. The report flags a peak CPU reading if its measurement interval spans the mark or starts before the saved window. A high reading alone cannot explain a dropout.
 
-In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If several nodes share a name, Inspector leaves that input blank. Check the `link` rows to see whether the app’s connection changed too.
+In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If several nodes share a name, Inspector leaves that input blank. If the nearest default input update has a blank `from` or `to` on a `change` row, `report.md` identifies the unresolved side and shows any known alias. Check the `link` rows to see whether the app’s connection changed too.
 
 Inspector uses `pw-dump -m -N` to follow the visible path upstream from your target. A node can leave that path and still exist in PipeWire. Driver statistics and ownership of any remaining objects are unknown.
 

@@ -720,6 +720,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 aliases[&(update.epoch, from)],
                 aliases[&(update.epoch, to)]
             ),
+            (Op::Change, Some(from), None) => format!(
+                " The previous reference was A{}. The new reference is unresolved.",
+                aliases[&(update.epoch, from)]
+            ),
+            (Op::Change, None, Some(to)) => format!(
+                " The previous reference is unresolved. The new reference is A{}.",
+                aliases[&(update.epoch, to)]
+            ),
+            (Op::Change, None, None) => {
+                " Neither default input reference could be resolved.".to_owned()
+            }
             _ => String::new(),
         };
         let updates = count(default_updates, "update");
@@ -1892,6 +1903,49 @@ mod tests {
             assert!(shared["report.md"].contains(expected), "{expected}");
             assert!(!shared["report.md"].contains("874231"));
             assert_eq!(shared["timeline.csv"].contains("A2"), id.is_some());
+        }
+    }
+
+    #[test]
+    fn unresolved_default_updates_report_only_the_known_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (from, to, expected) in [
+            (
+                Some(874231),
+                None,
+                "The previous reference was A1. The new reference is unresolved.",
+            ),
+            (
+                None,
+                Some(874231),
+                "The previous reference is unresolved. The new reference is A1.",
+            ),
+            (
+                None,
+                None,
+                "Neither default input reference could be resolved.",
+            ),
+        ] {
+            let update = Record {
+                from,
+                to,
+                ..Record::new(-1, Kind::Default, Op::Change, 0)
+            };
+            fs::write(
+                root.join("events.jsonl"),
+                format!("{}\n{}\n", json!(update), json!(mark)),
+            )
+            .unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert!(report.contains(expected), "{report}");
+            assert!(!report.contains("874231"));
+            assert!(!report.contains("changed from"));
+            assert!(report.contains("do not establish which input"));
         }
     }
 
