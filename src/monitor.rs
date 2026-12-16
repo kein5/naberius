@@ -135,6 +135,9 @@ fn session_directory(create: bool) -> io::Result<PathBuf> {
     }
     let path = runtime.join("naberius");
     let session_error = |err: io::Error| {
+        if err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) {
+            return io::Error::other(SOCKET_PATH_TOO_LONG);
+        }
         // A missing child under a valid runtime directory just means no session.
         if err.kind() == io::ErrorKind::NotADirectory
             || (err.kind() == io::ErrorKind::NotFound && !runtime.is_dir())
