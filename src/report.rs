@@ -752,6 +752,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         String::new()
     };
+    let mut default_hint = "";
     let (cause, next) = if gaps > 0 {
         (
             "Missing observations may hide changes in the audio path.",
@@ -769,10 +770,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 "Compare the error and active rows in timeline.csv with the mark. An active state alone cannot confirm that audio resumed."
             } else if first_path_error.is_some() {
                 "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
-            } else if !has_link && default_updates > 0 {
-                "Check whether the app follows the default input or uses a specific device. No links were recorded. Run `naberius doctor --target serial:NUMBER` while the app is using audio to check its current input links."
             } else if !has_link {
-                "No links were recorded. Run `naberius doctor --target serial:NUMBER` while the app is using audio to check its current input links."
+                if default_updates > 0 {
+                    default_hint = " Check whether the app follows the default input or uses a specific device.";
+                }
+                "No links were recorded. While the app is using audio, run `naberius doctor` and find the app node's current `serial`. To check its input links, replace `NUMBER` in `naberius doctor --target serial:NUMBER` with that value."
             } else if default_updates > 0 {
                 "Check whether the app follows the default input or uses a specific device. Compare the default and link rows near the mark in timeline.csv."
             } else {
@@ -813,7 +815,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         None => "",
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{link_note}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{overflow_hint}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.{stats_note}\n",
+        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{link_note}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{default_hint}{overflow_hint}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.{stats_note}\n",
         count(removed, "link removal"),
         count(added, "addition"),
         count(gaps, "gap"),
@@ -1723,11 +1725,14 @@ mod tests {
                         .join("\n");
                     fs::write(root.join("events.jsonl"), input).unwrap();
                     let body = &files(root).unwrap()["report.md"];
-                    assert_eq!(
-                        body.contains("naberius doctor --target serial:NUMBER"),
-                        kind == Kind::Node,
-                        "{body}"
-                    );
+                    for step in [
+                        "run `naberius doctor`",
+                        "replace `NUMBER`",
+                        "current `serial`",
+                        "naberius doctor --target serial:NUMBER",
+                    ] {
+                        assert_eq!(body.contains(step), kind == Kind::Node, "{step}: {body}");
+                    }
                     assert_eq!(
                         body.contains("link states") || body.contains("link rows near"),
                         kind == Kind::Link,
