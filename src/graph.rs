@@ -41,7 +41,7 @@ impl Graph {
     /// Tracked objects need a serial, but other interfaces such as Core do not.
     pub fn update(&mut self, items: impl IntoIterator<Item = Value>) -> bool {
         let mut has_registry_state = false;
-        for item in items {
+        for mut item in items {
             let Some(id) = item["id"].as_u64() else {
                 continue;
             };
@@ -163,13 +163,24 @@ impl Graph {
                 Kind::Port => (p["node.id"].as_u64(), None),
                 _ => (None, None),
             };
+            // Only nodes participate in name lookup. Reuse the decoded strings.
+            let (name, app) = if kind == Kind::Node {
+                let props = &mut item["info"]["props"];
+                let mut take_name = |key: &str| match props.get_mut(key) {
+                    Some(Value::String(value)) => std::mem::take(value),
+                    _ => String::new(),
+                };
+                (take_name("node.name"), take_name("application.name"))
+            } else {
+                (String::new(), String::new())
+            };
             self.objects.insert(
                 id,
                 Object {
                     row,
                     serial,
-                    name: p["node.name"].as_str().unwrap_or_default().into(),
-                    app: p["application.name"].as_str().unwrap_or_default().into(),
+                    name,
+                    app,
                     input,
                     output,
                 },
@@ -417,6 +428,26 @@ mod tests {
     fn link(id: u64, from: u64, to: u64) -> Value {
         json!({"id":id,"type":"PipeWire:Interface:Link",
         "info":{"output-node-id":from,"input-node-id":to,"props":{"object.serial":id+100}}})
+    }
+
+    #[test]
+    fn only_nodes_retain_names_for_target_selection() {
+        let mut graph = Graph::default();
+        let port = json!({"id":3,"type":"PipeWire:Interface:Port",
+            "info":{"props":{"object.serial":103,"node.id":1}}});
+        let mut items = [node(1), link(2, 1, 1), port];
+        for item in &mut items {
+            item["info"]["props"]["node.name"] = json!("mic");
+            item["info"]["props"]["application.name"] = json!("app");
+        }
+        graph.update(items);
+        assert_eq!(graph.unique_target("mic"), Some(1));
+        assert_eq!(graph.unique_target("app"), Some(1));
+        for id in [2, 3] {
+            let object = &graph.objects[&id];
+            assert!(object.name.is_empty() && object.app.is_empty());
+            assert_eq!(object.input, Some(1));
+        }
     }
 
     #[test]
