@@ -404,20 +404,30 @@ fn zip_write_failure_explains_the_error_and_leaves_no_partial_file() {
     let destination = dir.path().join("PRIVATE-output");
     std::fs::create_dir(&destination).unwrap();
     // Limit only the child. Ignore SIGXFSZ so the write returns an error.
-    let output = Command::new("/bin/sh")
-        .current_dir(dir.path())
-        .args(["-c", r#"trap '' XFSZ && ulimit -f 0 && exec "$@""#, "sh"])
-        .arg(env!("CARGO_BIN_EXE_naberius"))
-        .args([
-            "report",
-            ".",
-            "--redact",
-            "--out",
-            "PRIVATE-output/report.zip",
-            "--json",
-        ])
-        .output()
-        .unwrap();
+    let export = |name: &str| {
+        Command::new("/bin/sh")
+            .current_dir(dir.path())
+            .args(["-c", r#"trap '' XFSZ && ulimit -f 0 && exec "$@""#, "sh"])
+            .arg(env!("CARGO_BIN_EXE_naberius"))
+            .args(["report", ".", "--redact", "--out", name, "--json"])
+            .output()
+            .unwrap()
+    };
+    // An invalid destination must fail before the staging write hits the size limit.
+    let long_name = format!("PRIVATE-output/{}", "PRIVATE".repeat(40));
+    for (name, hint) in [
+        (long_name.as_str(), "shorter"),
+        ("events.jsonl/PRIVATE.zip", "check the ZIP destination"),
+    ] {
+        let invalid = export(name);
+        assert_eq!(invalid.status.code(), Some(1));
+        let payload: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(error.contains(hint) && error.contains("--out"), "{error}");
+        assert!(!error.contains("PRIVATE"));
+        assert_eq!(String::from_utf8(invalid.stderr).unwrap().trim(), error);
+    }
+    let output = export("PRIVATE-output/report.zip");
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let error = payload["error"].as_str().unwrap();
