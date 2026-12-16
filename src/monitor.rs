@@ -46,6 +46,13 @@ fn pw_dump_error(err: io::Error) -> (u8, String) {
 const SECOND: i64 = 1_000_000_000;
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
 
+fn spawn_dump_reader(read: impl FnOnce() + Send + 'static) -> Result<(), (u8, String)> {
+    thread::Builder::new()
+        .spawn(read)
+        .map_err(|err| failed(format!("Could not start the pw-dump reader ({err}).")))?;
+    Ok(())
+}
+
 fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
     let mut child = Monitor(
         pw_dump_command()
@@ -59,11 +66,11 @@ fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
     let mut stdout = child.0.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
+    spawn_dump_reader(move || {
         let mut bytes = Vec::new();
         let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
         let _ = tx.send(result);
-    });
+    })?;
     let timeout = || {
         precondition(
             "Timed out waiting for pw-dump -N. Check the PipeWire connection and retry naberius doctor.",
@@ -932,7 +939,7 @@ pub fn diagnose(
     let (tx, rx) = mpsc::sync_channel(32);
     let overflow = Arc::new(AtomicBool::new(false));
     let reader_overflow = overflow.clone();
-    thread::spawn(move || read_batches(reader, tx, &reader_overflow));
+    spawn_dump_reader(move || read_batches(reader, tx, &reader_overflow))?;
     let mut graph = initial_graph(&rx, &interrupted, &overflow)?;
     let Some(id) = graph.unique_target(&target) else {
         return Err(target_error(details, graph.doctor(Some(&target))));
