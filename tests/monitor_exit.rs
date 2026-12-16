@@ -24,7 +24,7 @@ fn idle_subscription() -> (tempfile::TempDir, Child, UnixStream) {
     // Keep the input open and silent. EOF on our end proves the child exited
     // without having to send another notification to a broken stdout pipe.
     let (peer, input) = UnixStream::pair().unwrap();
-    let mut monitor = cli()
+    let monitor = cli()
         .current_dir(root.path())
         .env("XDG_RUNTIME_DIR", root.path())
         .args(["diagnose", "--target", "app", "--out", "cuts"])
@@ -32,12 +32,11 @@ fn idle_subscription() -> (tempfile::TempDir, Child, UnixStream) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut line = String::new();
-    BufReader::new(monitor.stderr.as_mut().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    assert_eq!(line, "subscribed\n");
+    // The fixture signals readiness over the duplex socket on its stdin.
     peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut line = String::new();
+    BufReader::new(&peer).read_line(&mut line).unwrap();
+    assert_eq!(line, "subscribed\n");
     (root, monitor, peer)
 }
 

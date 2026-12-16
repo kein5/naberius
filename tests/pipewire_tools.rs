@@ -144,7 +144,7 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
 #[test]
 fn diagnose_explains_an_incomplete_initial_snapshot() {
     for script in [
-        "exit 1",
+        "echo SECRET >&2; exit 1",
         "echo '[]'",
         r#"echo '[{},null,{"id":8},{"type":"SECRET"}]'"#,
         "echo '[{\"id\":8,\"info\":null}]'",
