@@ -324,6 +324,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 ),
             )
         })?;
+        if line.trim_start().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "events.jsonl line {} is blank. Each line must contain one JSON event object.",
+                    index + 1
+                ),
+            ));
+        }
         let Object(mut r): Object<Record> =
             serde_json::from_str(line).map_err(|err| capture_error("events.jsonl", index, err))?;
         // Legacy overflow rows may still carry fields from the displaced event.
@@ -1029,7 +1038,7 @@ mod tests {
     }
 
     #[test]
-    fn incomplete_json_identifies_the_file_and_line_without_echoing_input() {
+    fn blank_and_incomplete_json_identify_the_line_without_echoing_input() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let zip = root.join("report.zip");
@@ -1037,11 +1046,21 @@ mod tests {
             "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"})
         .to_string();
         let mark = serde_json::to_string(&Record::new(0, Kind::Mark, Op::Dropout, 1)).unwrap();
-        for (header, tail, location) in [
-            ("", "", "manifest.json at line 1"),
-            ("{\n\"SECRET", "", "manifest.json at line 2"),
-            (manifest.as_str(), "{\"SECRET", "events.jsonl at line 2"),
-            (manifest.as_str(), "\n", "events.jsonl at line 2"),
+        for (header, tail, expected) in [
+            ("", "", "Incomplete JSON in manifest.json at line 1"),
+            (
+                "{\n\"SECRET",
+                "",
+                "Incomplete JSON in manifest.json at line 2",
+            ),
+            (
+                manifest.as_str(),
+                "{\"SECRET",
+                "Incomplete JSON in events.jsonl at line 2",
+            ),
+            (manifest.as_str(), "\n", "events.jsonl line 2 is blank"),
+            (manifest.as_str(), " \t\r\n", "events.jsonl line 2 is blank"),
+            (manifest.as_str(), "  ", "events.jsonl line 2 is blank"),
         ] {
             fs::write(root.join("manifest.json"), header).unwrap();
             fs::write(root.join("events.jsonl"), format!("{mark}\n{tail}")).unwrap();
@@ -1049,10 +1068,7 @@ mod tests {
                 let err = run(root, dest).unwrap_err();
                 assert_eq!(err.kind(), io::ErrorKind::InvalidData);
                 let message = err.to_string();
-                assert!(
-                    message.starts_with(&format!("Incomplete JSON in {location}.")),
-                    "{message}"
-                );
+                assert!(message.starts_with(&format!("{expected}.")), "{message}");
                 assert!(!message.contains("SECRET"));
                 assert!(!zip.exists());
             }
