@@ -961,6 +961,7 @@ fn initial_graph(
     interrupted: &AtomicBool,
     overflow: &AtomicBool,
 ) -> Result<Graph, (u8, String)> {
+    let mut saw_entries = false;
     let mut graph = Graph::default();
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
     loop {
@@ -982,11 +983,18 @@ fn initial_graph(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(precondition(
-                    "Could not read the initial snapshot from pw-dump. Run naberius doctor to check the connection.",
-                ));
+                let missing = if saw_entries {
+                    "no usable registry entries"
+                } else {
+                    "no registry entries"
+                };
+                return Err(precondition(format!(
+                    "The pw-dump stream ended with {missing} for the initial snapshot. Run naberius doctor to check the connection."
+                )));
             }
         };
+        // read_batches skips empty arrays. Removal-only batches cannot establish state.
+        saw_entries = true;
         let ready = graph.update(batch);
         if overflow.load(Relaxed) {
             return Err(precondition(

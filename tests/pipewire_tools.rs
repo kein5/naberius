@@ -166,17 +166,23 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
 
 #[test]
 fn diagnose_explains_an_incomplete_initial_snapshot() {
-    for (script, location) in [
-        ("echo SECRET >&2; exit 1", None),
-        ("echo '[]'", None),
-        (r#"echo '[{},null,{"id":8},{"type":"SECRET"}]'"#, None),
-        (r#"echo '[{"id":8,"info":null}]'"#, None),
-        ("echo 'SECRET'", Some("line 1, column 1")),
+    for (script, expected) in [
+        ("echo SECRET >&2; exit 1", "no registry entries"),
+        ("echo '[]'", "no registry entries"),
+        (
+            r#"echo '[{},null,{"id":8},{"type":"SECRET"}]'"#,
+            "no usable registry entries",
+        ),
+        (
+            r#"echo '[{"id":8,"info":null}]'"#,
+            "no usable registry entries",
+        ),
+        ("echo 'SECRET'", "line 1, column 1"),
         (
             "printf '[]\n[\"SECRET'",
-            Some("Incomplete initial snapshot from pw-dump at line 2"),
+            "Incomplete initial snapshot from pw-dump at line 2",
         ),
-        (r#"echo '[]'; echo '"SECRET"'"#, Some("line 2, column 8")),
+        (r#"echo '[]'; echo '"SECRET"'"#, "line 2, column 8"),
     ] {
         let root = mock_dump(script);
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
@@ -193,9 +199,8 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
             error.contains("initial snapshot") && error.contains("naberius doctor"),
             "{error}"
         );
-        if let Some(location) = location {
-            assert!(error.contains(location), "{error}");
-        } else {
+        assert!(error.contains(expected), "{error}");
+        if expected.contains("registry entries") {
             assert!(!error.contains("column"), "{error}");
         }
         assert!(!error.contains("SECRET"));
