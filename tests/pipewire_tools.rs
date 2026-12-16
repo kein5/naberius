@@ -148,12 +148,13 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
 
 #[test]
 fn diagnose_explains_an_incomplete_initial_snapshot() {
-    for script in [
-        "echo SECRET >&2; exit 1",
-        "echo '[]'",
-        r#"echo '[{},null,{"id":8},{"type":"SECRET"}]'"#,
-        "echo '[{\"id\":8,\"info\":null}]'",
-        "echo 'SECRET'",
+    for (script, location) in [
+        ("echo SECRET >&2; exit 1", None),
+        ("echo '[]'", None),
+        (r#"echo '[{},null,{"id":8},{"type":"SECRET"}]'"#, None),
+        (r#"echo '[{"id":8,"info":null}]'"#, None),
+        ("echo 'SECRET'", Some("line 1, column 1")),
+        (r#"echo '[]'; echo '"SECRET"'"#, Some("line 2, column 8")),
     ] {
         let root = mock_dump(script);
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
@@ -170,6 +171,11 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
             error.contains("initial snapshot") && error.contains("naberius doctor"),
             "{error}"
         );
+        if let Some(location) = location {
+            assert!(error.contains(location), "{error}");
+        } else {
+            assert!(!error.contains("column"), "{error}");
+        }
         assert!(!error.contains("SECRET"));
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
         assert!(!root.path().join("cuts").exists());
