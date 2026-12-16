@@ -99,6 +99,27 @@ fn session_directory(create: bool) -> io::Result<PathBuf> {
     Ok(path)
 }
 const REQUEST: &[u8] = b"1 dropout\n";
+fn read_mark_request(mut stream: &UnixStream, deadline: Instant) -> io::Result<bool> {
+    // A per-read timeout alone lets a slow sender stall the monitoring loop.
+    let mut request = [0; REQUEST.len() + 1];
+    let mut used = 0;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(false);
+        }
+        stream.set_read_timeout(Some(remaining))?;
+        let n = stream.read(&mut request[used..])?;
+        if n == 0 {
+            return Ok(used == REQUEST.len() && Instant::now() <= deadline);
+        }
+        used += n;
+        if !REQUEST.starts_with(&request[..used]) {
+            return Ok(false);
+        }
+    }
+}
+
 fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8, String)> {
     let mut selected = None;
     let mut ids = Vec::new();
@@ -617,11 +638,8 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
                 continue;
             }
-            stream
-                .set_read_timeout(Some(Duration::from_millis(100)))
-                .map_err(failed)?;
-            let mut request = vec![];
-            if (&stream).take(32).read_to_end(&mut request).is_err() || request != REQUEST {
+            let deadline = Instant::now() + Duration::from_millis(100);
+            if !read_mark_request(&stream, deadline).unwrap_or(false) {
                 continue;
             }
             let m = now();
@@ -642,6 +660,39 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mark_request_timeout_covers_the_whole_message() {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let writer = thread::spawn(move || {
+            for byte in REQUEST {
+                if client.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+        });
+        let result = read_mark_request(&server, deadline);
+        drop(server);
+        writer.join().unwrap();
+        assert!(!result.unwrap_or(false));
+    }
+
+    #[test]
+    fn mark_request_requires_the_exact_message_and_eof() {
+        for message in [REQUEST, b"", b"1 dropout", b"1 dropout\nX", b"2 dropout\n"] {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            for chunk in message.chunks(3) {
+                client.write_all(chunk).unwrap();
+            }
+            client.shutdown(std::net::Shutdown::Write).unwrap();
+            assert_eq!(
+                read_mark_request(&server, Instant::now() + Duration::from_secs(1)).unwrap(),
+                message == REQUEST
+            );
+        }
+    }
 
     #[test]
     fn save_conflict_flushes_later_windows_at_the_last_observation() {
