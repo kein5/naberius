@@ -239,6 +239,9 @@ impl Graph {
             (Some(_), []) => {
                 Some("No matching node. Run naberius doctor to list available nodes.".to_owned())
             }
+            (Some(_), [_]) if links.is_empty() => Some(
+                "No incoming links are visible for this node. Check the app's input selection and run naberius doctor again while the app is using that input.".to_owned(),
+            ),
             (Some(_), [_, _, ..]) => {
                 Some(
                     match nodes.iter().find(|(_, node)| counts[&node.serial] == 1) {
@@ -1211,6 +1214,27 @@ mod tests {
             assert_eq!(all["links"], selected["links"]);
             assert!(!all.to_string().contains("PRIVATE"));
         }
+    }
+
+    #[test]
+    fn doctor_only_suggests_checking_input_for_one_target_without_incoming_links() {
+        let mut graph = Graph::default();
+        graph.update([node(1), node(2), link(3, 1, 2)]);
+        let selected = graph.doctor(Some("serial:101"));
+        assert_eq!(selected["links"], json!([]));
+        let hint = selected["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("No incoming links") && hint.contains("naberius doctor"),
+            "{hint}"
+        );
+        assert!(graph.doctor(None).get("hint").is_none());
+        assert!(graph.doctor(Some("serial:102")).get("hint").is_none());
+
+        // An unresolved source still counts as an incoming link.
+        graph.update([link(4, 99, 1)]);
+        let selected = graph.doctor(Some("serial:101"));
+        assert_eq!(selected["links"][0].get("from"), Some(&Value::Null));
+        assert!(selected.get("hint").is_none());
     }
 
     #[test]
