@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write as _,
+    fmt::{self, Write as _},
     fs,
     io::{self, BufRead, BufReader, Seek, Write},
     path::Path,
@@ -38,10 +38,12 @@ pub struct Manifest {
     pub stop: Stop,
 }
 
-fn alias(map: &mut BTreeMap<(u64, u64), usize>, epoch: u64, id: Option<u64>) -> String {
-    let Some(id) = id else { return String::new() };
-    let next = map.len() + 1;
-    format!("A{}", map.entry((epoch, id)).or_insert(next))
+// Write directly into the timeline, leaving absent fields empty.
+fn csv_number(prefix: &'static str, value: Option<impl fmt::Display>) -> impl fmt::Display {
+    fmt::from_fn(move |f| match &value {
+        Some(n) => write!(f, "{prefix}{n}"),
+        None => Ok(()),
+    })
 }
 
 fn capture_error(name: &str, offset: usize, err: serde_json::Error) -> io::Error {
@@ -319,25 +321,31 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Node, Some(_)) => "upstream",
             _ => "",
         };
-        let mut name = |id| alias(&mut aliases, r.epoch, id);
+        let mut name = |id: Option<u64>| {
+            let number = id.map(|id| {
+                let next = aliases.len() + 1;
+                *aliases.entry((r.epoch, id)).or_insert(next)
+            });
+            csv_number("A", number)
+        };
         writeln!(
             timeline,
             "{:.6},{},{},{},{},{},{},{},{},{},{},{role}",
             r.t_ns as f64 / 1e6,
             json!(r.kind).as_str().unwrap(),
             if matches!(r.kind, Kind::Mark | Kind::Gap | Kind::Load | Kind::Default) {
-                String::new()
+                name(None)
             } else {
                 name(Some(r.object_id))
             },
             name(r.from),
             name(r.to),
             json!(r.op).as_str().unwrap(),
-            r.lost.map(|n| n.to_string()).unwrap_or_default(),
+            csv_number("", r.lost),
             json!(r.state).as_str().unwrap_or_default(),
-            r.interval_ns.map(|n| n.to_string()).unwrap_or_default(),
-            r.cpu_permille.map(|n| n.to_string()).unwrap_or_default(),
-            r.memory_bytes.map(|n| n.to_string()).unwrap_or_default()
+            csv_number("", r.interval_ns),
+            csv_number("", r.cpu_permille),
+            csv_number("", r.memory_bytes)
         )
         .expect("writing to a String cannot fail");
     }
