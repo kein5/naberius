@@ -519,7 +519,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             && matches!(r.op, Op::Snapshot | Op::Add | Op::Change)
             && r.state == Some(State::Error)
         {
-            first_path_error = Some((aliases[&(r.epoch, r.object_id)], r.t_ns));
+            let label = match role {
+                "target" => "the target node",
+                "upstream" => "an upstream node",
+                _ if r.kind == Kind::Link => "a link",
+                _ => "a node",
+            };
+            first_path_error = Some((aliases[&(r.epoch, r.object_id)], r.t_ns, label));
             tracked_object = Some(r);
         } else if let Some(error) = &tracked_object {
             if r.kind == Kind::Gap || r.epoch != error.epoch {
@@ -669,9 +675,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         String::new()
     };
-    let error_note = if let Some((alias, time)) = first_path_error {
+    let error_note = if let Some((alias, time, label)) = first_path_error {
         let mut note = format!(
-            "\n\nA node or link on the monitored path reported an error state. The first such observation in timeline.csv was for A{alias} at {:.6} ms.",
+            "\n\nThe first object that reported an error state in timeline.csv was {label} A{alias} at {:.6} ms.",
             time as f64 / 1e6
         );
         if let Some(time) = active_after_error {
@@ -1381,6 +1387,36 @@ mod tests {
                 }
                 assert!(!body.contains("123456"));
             }
+        }
+    }
+
+    #[test]
+    fn first_path_error_identifies_the_role_without_exposing_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (kind, target, label) in [
+            (Kind::Node, Some(987654), "the target node"),
+            (Kind::Node, Some(987655), "an upstream node"),
+            (Kind::Node, None, "a node"),
+            (Kind::Link, Some(987655), "a link"),
+        ] {
+            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+                "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete","target_object_id":target});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let mut row = Record::new(-1, kind, Op::Change, 987654);
+            row.state = Some(State::Error);
+            fs::write(
+                root.join("events.jsonl"),
+                format!("{}\n{}", json!(row), json!(mark)),
+            )
+            .unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert!(
+                report.contains(&format!("{label} A1 at -0.000001 ms")),
+                "{report}"
+            );
+            assert!(!report.contains("98765"));
         }
     }
 
