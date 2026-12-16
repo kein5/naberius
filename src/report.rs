@@ -655,6 +655,22 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 json!(gap.op).as_str().unwrap()
             )
         }
+        (1, 0, None, Some(link), _) | (0, 1, None, _, Some(link)) => {
+            let action = if link.op == Op::Add {
+                "addition"
+            } else {
+                "removal"
+            };
+            let mut note = format!("\n\nThe timeline records a link {action}");
+            if let Some(from) = link.from {
+                write!(note, " from A{}", aliases[&(link.epoch, from)]).unwrap();
+            }
+            if let Some(to) = link.to {
+                write!(note, " to A{}", aliases[&(link.epoch, to)]).unwrap();
+            }
+            write!(note, " at {} ms.", milliseconds(link.t_ns)).unwrap();
+            note
+        }
         (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && new.t_ns < old.t_ns => {
             format!(
                 "\n\nThe timeline records the link addition at {} ms before the removal at {} ms. It shows no subsequent addition in this window.",
@@ -1531,6 +1547,32 @@ mod tests {
             drop(events);
             files(root).unwrap().remove("report.md").unwrap()
         };
+        let single = report(&[remove, mark]);
+        assert!(
+            single.contains("a link removal from A2 to A3 at -800.000000 ms."),
+            "{single}"
+        );
+        assert!(!single.contains("observed interval"));
+        let single = report(&[mark, add]);
+        assert!(
+            single.contains("a link addition from A2 to A3 at 0.000001 ms."),
+            "{single}"
+        );
+        assert!(!single.contains("observed interval"));
+        let partial = report(&[mark, Record { from: None, ..add }]);
+        assert!(partial.contains("a link addition to A2 at 0.000001 ms."));
+        let partial = report(&[Record { to: None, ..remove }, mark]);
+        assert!(partial.contains("a link removal from A2 at -800.000000 ms."));
+        let unresolved = report(&[
+            mark,
+            Record {
+                from: None,
+                to: None,
+                ..add
+            },
+        ]);
+        assert!(unresolved.contains("a link addition at 0.000001 ms."));
+        assert!(!report(&[remove, gap, mark]).contains("a link removal from"));
         let complete = report(&[remove, mark, add]);
         assert!(complete.contains("1 link removal, 1 addition, 0 gaps."));
         let unknown = report(&[gap, mark]);
