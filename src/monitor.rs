@@ -753,7 +753,12 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             requested,
             &mut saved,
         )?;
-        if let Some((_, code, message)) = stop {
+        if let Some((reason, code, message)) = stop {
+            if matches!(reason, Stop::Interrupted) && saved.is_empty() {
+                crate::diagnostic(format_args!(
+                    "No marks were saved. The in-memory history was discarded."
+                ));
+            }
             return Err((code, format!("{message}; saved marks {saved:?}")));
         }
         if let Ok((mut stream, _)) = socket.listener.accept() {
