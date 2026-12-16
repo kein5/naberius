@@ -764,7 +764,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
 pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     let files = files(dir)?;
     let Some(out) = out else {
-        let mut preview = json!({"excluded":["names","paths","persistent identifiers","absolute timestamps","text","audio","raw properties"]});
+        let mut preview = json!({
+            "excluded": [
+                "names", "paths", "persistent identifiers", "absolute timestamps",
+                "text", "audio", "raw properties", "command-line arguments", "tokens", "raw logs"
+            ]
+        });
         preview["files"] = Value::from_iter(files);
         return Ok(preview);
     };
@@ -2149,7 +2154,8 @@ mod tests {
         let mut m = json!({"schema_version":1,"mark_id":993811,"requested_ns":[-1000000000,0],
             "actual_ns":[-800000000,0],"stats_available":false,"gaps":0,"stop":"complete",
             "statistics_reason":"unsupported",
-            "name":"Jane Doe","path":"/home/Jane","subtitle":"SECRET","token":"TOKEN"});
+            "name":"Jane Doe","path":"/home/Jane","subtitle":"SECRET","token":"TOKEN",
+            "argv":["--PRIVATE-ARG"],"log":"PRIVATE-LOG"});
         fs::write(&path, m.to_string()).unwrap();
         fs::write(root.join("extra.txt"), "SECRET").unwrap();
         let mut rows = String::new();
@@ -2216,7 +2222,16 @@ mod tests {
             let mut body = String::new();
             file.read_to_string(&mut body).unwrap();
             assert_eq!(preview["files"][name], body);
-            for secret in ["Jane", "/home", "SECRET", "TOKEN", "993811", "987654"] {
+            for secret in [
+                "Jane",
+                "/home",
+                "SECRET",
+                "TOKEN",
+                "PRIVATE-ARG",
+                "PRIVATE-LOG",
+                "993811",
+                "987654",
+            ] {
                 assert!(!body.contains(secret));
             }
             if name == "timeline.csv" {

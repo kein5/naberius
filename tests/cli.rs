@@ -347,7 +347,11 @@ fn preview_summarizes_shared_files_and_exclusions_before_their_contents() {
     let text = preview(&[]);
     let (summary, _) = text.split_once("--- ").unwrap();
     assert!(summary.contains("Redacted preview"));
-    for item in json["result"]["excluded"].as_array().unwrap() {
+    let excluded = json["result"]["excluded"].as_array().unwrap();
+    for category in ["command-line arguments", "tokens", "raw logs"] {
+        assert!(excluded.iter().any(|item| item == category), "{category}");
+    }
+    for item in excluded {
         assert!(summary.contains(item.as_str().unwrap()));
     }
     for (name, content) in json["result"]["files"].as_object().unwrap() {
