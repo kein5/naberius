@@ -639,6 +639,35 @@ fn doctor_reports_only_refused_session_sockets_without_removing_them() {
 }
 
 #[test]
+fn diagnose_times_out_and_reaps_a_stalled_initial_snapshot() {
+    let root = mock_dump(
+        r#"echo $$ >dump.pid
+printf '[{"id":1,"type":"PRIVATE'
+exec /bin/sleep 15"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .current_dir(root.path())
+        .env("PATH", root.path())
+        .env("XDG_RUNTIME_DIR", root.path())
+        .args(["diagnose", "--target", "app", "--out", "cuts", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(
+        error.contains("Timed out") && error.contains("naberius doctor"),
+        "{error}"
+    );
+    assert!(!payload.to_string().contains("PRIVATE"));
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+    let pid = fs::read_to_string(root.path().join("dump.pid")).unwrap();
+    assert!(!std::path::Path::new("/proc").join(pid.trim()).exists());
+    assert!(!root.path().join("cuts").exists());
+    assert!(!root.path().join("naberius").exists());
+}
+
+#[test]
 fn doctor_times_out_and_reaps_an_unresponsive_dump() {
     check_dump_timeout("exec /bin/sleep 7");
 }
