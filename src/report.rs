@@ -112,12 +112,20 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
+fn read_error(name: &str, err: io::Error) -> io::Error {
+    io::Error::new(
+        err.kind(),
+        format!("Could not read {name} ({err}). Check that the saved capture is still accessible."),
+    )
+}
+
 fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
     use std::io::Read;
 
     // Serde skips the bytes of ignored strings without checking their encoding.
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    file.read_to_end(&mut bytes)
+        .map_err(|err| read_error("manifest.json", err))?;
     let input = String::from_utf8(bytes).map_err(|err| {
         let prefix = &err.as_bytes()[..err.utf8_error().valid_up_to()];
         let line = prefix.iter().filter(|&&b| b == b'\n').count() + 1;
@@ -312,10 +320,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut has_other_load = false;
     let mut last = None;
     let mut rows = BufReader::new(open("events.jsonl")?);
+    let event_error = |err| read_error("events.jsonl", err);
     let mut bytes = Vec::new();
     for index in 0..crate::recorder::LIMIT {
         bytes.clear();
-        if rows.read_until(b'\n', &mut bytes)? == 0 {
+        if rows.read_until(b'\n', &mut bytes).map_err(event_error)? == 0 {
             break;
         }
         if bytes.last() == Some(&b'\n') {
@@ -598,7 +607,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
         }
     }
-    if !rows.fill_buf()?.is_empty() {
+    if !rows.fill_buf().map_err(event_error)?.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
@@ -946,6 +955,22 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn manifest_read_failure_identifies_the_file_without_the_local_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let write_only = fs::File::create(dir.path().join("PRIVATE")).unwrap();
+        let Err(error) = read_manifest(write_only) else {
+            panic!("read from a write-only file succeeded");
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("Could not read manifest.json"),
+            "{message}"
+        );
+        assert!(!message.contains("PRIVATE"));
+    }
+
     #[test]
     fn capture_codes_reject_object_wrapped_variants() {
         let dir = tempfile::tempdir().unwrap();
