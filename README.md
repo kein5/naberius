@@ -55,6 +55,8 @@ After a forced exit, check `remnants.refused_session_ids` in the `doctor` output
 target/debug/naberius diagnose --target serial:49 --out ./cuts
 ```
 
+To save up to 15 seconds of history ending at each mark, add `--before 15s --after 0s` to the command above. Monitoring continues after each save. Even with `--after 0s`, wait for `Saved mark` before pressing <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+
 **2. Mark a dropout.** Leave the first terminal running. When you notice a cut, run this in a second terminal from the same directory.
 
 ```sh
