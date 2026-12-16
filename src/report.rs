@@ -303,6 +303,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed_after_error = None;
     let mut removal = None;
     let mut addition = None;
+    let mut nearest_link: Option<Record> = None;
     let mut mark_ids = BTreeSet::new();
     let mut mark_position = None;
     let mut gaps = 0u64;
@@ -537,13 +538,19 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     ),
                 ));
             }
-            (Kind::Link, Op::Remove) => {
-                removed += 1;
-                removal = Some(r);
-            }
-            (Kind::Link, Op::Add) => {
-                added += 1;
-                addition = Some(r);
+            (Kind::Link, Op::Remove | Op::Add) => {
+                if r.op == Op::Remove {
+                    removed += 1;
+                    removal = Some(r);
+                } else {
+                    added += 1;
+                    addition = Some(r);
+                }
+                // Keep the first row in timeline order when distances tie.
+                if nearest_link.is_none_or(|prev| r.t_ns.unsigned_abs() < prev.t_ns.unsigned_abs())
+                {
+                    nearest_link = Some(r);
+                }
             }
             _ => (),
         }
@@ -740,6 +747,19 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     milliseconds(new.t_ns)
                 ),
             }
+        }
+        (2.., _, None, _, _) | (_, 2.., None, _, _) => {
+            let link = nearest_link.expect("counted link notifications");
+            let action = if link.op == Op::Add {
+                "addition"
+            } else {
+                "removal"
+            };
+            format!(
+                "\n\nOf the link additions and removals, the event nearest the mark was the {action} of A{} at {} ms. Compare the endpoints in timeline.csv to check which links changed.",
+                aliases[&(link.epoch, link.object_id)],
+                milliseconds(link.t_ns)
+            )
         }
         _ => String::new(),
     };
@@ -1626,6 +1646,33 @@ mod tests {
         ]);
         assert!(unresolved.contains("a link addition at 0.000001 ms."));
         assert!(!report(&[remove, gap, mark]).contains("a link removal from"));
+        let near = Record {
+            t_ns: -1,
+            object_id: 7,
+            ..remove
+        };
+        let repeated = report(&[remove, near, mark, add]);
+        assert!(
+            repeated.contains("nearest the mark was the removal of A4 at -0.000001 ms"),
+            "{repeated}"
+        );
+        assert!(!repeated.contains("observed interval"));
+        let earlier_add = Record { t_ns: -2, ..add };
+        let change = Record {
+            t_ns: 0,
+            seq: 1,
+            op: Op::Change,
+            ..add
+        };
+        let repeated = report(&[earlier_add, mark, change, add]);
+        assert!(
+            repeated.contains("nearest the mark was the addition of A1 at 0.000001 ms"),
+            "{repeated}"
+        );
+        assert!(
+            !report(&[remove, earlier_add, gap, mark, add])
+                .contains("nearest the mark was the addition")
+        );
         let complete = report(&[remove, mark, add]);
         assert!(complete.contains("1 link removal, 1 addition, 0 gaps."));
         let unknown = report(&[gap, mark]);
