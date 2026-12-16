@@ -85,7 +85,7 @@ impl Graph {
                     {
                         if let Some(name) = source["value"]["name"]
                             .as_str()
-                            .filter(|name| !name.is_empty())
+                            .filter(|name| !name.trim().is_empty())
                         {
                             self.default_input = Some((id, name.to_owned()));
                         } else {
@@ -744,6 +744,27 @@ mod tests {
             assert!(graph.doctor(None)["default_input"].is_null());
             assert_eq!(graph.changes(8, 3, false)[0].op, Op::Remove);
         }
+    }
+
+    #[test]
+    fn blank_default_names_clear_the_input_without_trimming_real_names() {
+        let mut graph = Graph::default();
+        let source = |name: &str| {
+            json!({"id":31,"type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":name}}]})
+        };
+        graph.update(vec![source(" mic ")]);
+        assert_eq!(graph.doctor(None)["default_input"], " mic ");
+        assert_eq!(graph.changes(8, 0, true)[0].op, Op::Snapshot);
+
+        graph.update(vec![source(" \t")]);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        assert_eq!(graph.changes(8, 1, false)[0].op, Op::Remove);
+        graph.update(vec![source("　")]);
+        assert!(graph.changes(8, 2, false).is_empty());
+        graph.update(vec![source("mic")]);
+        assert_eq!(graph.changes(8, 3, false)[0].op, Op::Add);
     }
 
     #[test]
