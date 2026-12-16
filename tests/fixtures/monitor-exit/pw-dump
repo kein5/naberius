@@ -2,6 +2,6 @@
 if [ -n "$TEST_SNAPSHOT" ]; then
     printf '%s\n' "$TEST_SNAPSHOT"
 else
-    echo subscribed >&2
+    echo subscribed >&0
     exec /bin/cat
 fi
