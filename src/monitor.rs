@@ -710,7 +710,11 @@ fn save(
         } else {
             err.into()
         }
-    })
+    })?;
+    // After publication the staging name may belong to someone else.
+    // Keep automatic cleanup only on the error paths above.
+    let _ = temp.keep();
+    Ok(())
 }
 
 enum MonitorLoss {
