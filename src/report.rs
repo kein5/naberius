@@ -40,6 +40,20 @@ pub struct Manifest {
     pub stop: Stop,
 }
 
+// Preserve nanoseconds even for intervals too large to represent exactly as f64.
+fn milliseconds(ns: i64) -> impl fmt::Display {
+    let sign = if ns < 0 { "-" } else { "" };
+    let magnitude = ns.unsigned_abs();
+    fmt::from_fn(move |f| {
+        write!(
+            f,
+            "{sign}{}.{:06}",
+            magnitude / 1_000_000,
+            magnitude % 1_000_000
+        )
+    })
+}
+
 // Write directly into the timeline, leaving absent fields empty.
 fn csv_number(prefix: &'static str, value: Option<impl fmt::Display>) -> impl fmt::Display {
     fmt::from_fn(move |f| match &value {
@@ -509,14 +523,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             });
             csv_number("A", number)
         };
-        // Keep the sign even for timestamps less than one millisecond before the mark.
-        let sign = if r.t_ns < 0 { "-" } else { "" };
-        let ns = r.t_ns.unsigned_abs();
         writeln!(
             timeline,
-            "{sign}{}.{:06},{},{},{},{},{},{},{},{},{},{},{role}",
-            ns / 1_000_000,
-            ns % 1_000_000,
+            "{},{},{},{},{},{},{},{},{},{},{},{role}",
+            milliseconds(r.t_ns),
             json!(r.kind).as_str().unwrap(),
             if matches!(r.kind, Kind::Mark | Kind::Gap | Kind::Load | Kind::Default) {
                 name(None)
@@ -693,7 +703,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         );
         if let Some((cpu, time, interval)) = highest_cpu {
             let span = interval
-                .map(|ns| format!(" over {:.6} ms ending", ns as f64 / 1e6))
+                .map(|ns| format!(" over {} ms ending", milliseconds(ns)))
                 .unwrap_or_default();
             write!(
                 note,
@@ -1180,6 +1190,12 @@ mod tests {
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
             assert!(report.contains("Highest observed host CPU usage was 80.0%"));
+            if interval == Some(i64::MAX) {
+                assert!(
+                    report.contains("over 9223372036854.775807 ms ending"),
+                    "{report}"
+                );
+            }
             assert_eq!(
                 report.contains("This CPU sample includes time before the saved window."),
                 outside,
