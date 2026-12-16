@@ -201,7 +201,7 @@ check_audio_state
 # With two live monitors, probing the sockets must not mark either session.
 "$bin" diagnose --target app --out "$out/first" --json >"$out/first.json" &
 first=$!
-"$bin" diagnose --target app --out "$out/second" &
+"$bin" diagnose --target app --before 15s --after 0s --out "$out/second" &
 second=$!
 for i in {1..100}; do
   [[ -d $out/first && -d $out/second ]] && break
@@ -214,7 +214,9 @@ test "$status" = 4
 ids="$first, $second"
 if (( first > second )); then ids="$second, $first"; fi
 [[ $(<"$out/ambiguous") == *"No mark was sent"*"--session (available IDs: $ids)" ]]
-"$bin" mark --event dropout --session "$second"
+reply=$("$bin" mark --event dropout --session "$second" --json)
+for i in {1..100}; do test -f "$out/second/1/manifest.json" && break; sleep .05; done
+manifest=$(<"$out/second/1/manifest.json")
 kill -INT "$first" "$second"
 for pid in "$first" "$second"; do
   status=0
@@ -223,7 +225,10 @@ for pid in "$first" "$second"; do
 done
 grep -Fq '"saved_mark_ids":[]' "$out/first.json"
 test -z "$(ls -A "$out/first")"
-test -f "$out/second/1/manifest.json"
+window='"requested_ns":[-15000000000,0]'
+[[ $reply =~ '"mark_id":1'[,}] && $reply == *"$window"* ]]
+[[ $manifest == *"$window"* && $manifest == *'"stop":"complete"'* ]]
+[[ $manifest =~ '"actual_ns":['-?[0-9]+',0]' ]]
 test ! -e "$out/second/2"
 check_audio_state
 
