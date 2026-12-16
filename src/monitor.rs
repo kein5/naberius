@@ -839,7 +839,7 @@ pub fn diagnose(
                 if graph.identity(id) != identity {
                     loss = Some(MonitorLoss::Target);
                 }
-                for event in graph.changes(if loss.is_some() { u64::MAX } else { id }, t, false) {
+                for event in graph.changes(loss.is_none().then_some(id), t, false) {
                     recorder.push(event);
                 }
             }
