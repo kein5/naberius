@@ -726,7 +726,10 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                     error: reason.to_owned(),
                 },
             };
-            let _ = serde_json::to_writer(&mut stream, &response);
+            // Serialize the small reply first to avoid a socket write per JSON token.
+            if let Ok(bytes) = serde_json::to_vec(&response) {
+                let _ = stream.write_all(&bytes);
+            }
         }
     }
 }
