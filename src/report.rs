@@ -2477,6 +2477,50 @@ mod tests {
     }
 
     #[test]
+    fn local_identifiers_and_private_metadata_do_not_change_archive_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let export = |local: u64, state: State| {
+            let root = dir.path().join(format!("private-{local}"));
+            fs::create_dir_all(&root).unwrap();
+            let manifest = json!({
+                "schema_version": 1, "mark_id": local, "target_object_id": local + 1,
+                "requested_ns": [-1000000000, 0], "actual_ns": [-1, 0],
+                "stats_available": false, "gaps": 0, "stop": "complete",
+                "name": format!("private user {local}"), "path": root.to_string_lossy(),
+                "token": format!("token-{local}")
+            });
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let mut node = Record::new(-1, Kind::Node, Op::Snapshot, local + 1);
+            node.state = Some(state);
+            let mut link = Record::new(-1, Kind::Link, Op::Snapshot, local + 2);
+            link.from = Some(local + 3);
+            link.to = Some(node.object_id);
+            let mark = Record::new(0, Kind::Mark, Op::Dropout, local);
+            let mut events = String::new();
+            for (index, mut row) in [node, link, mark].into_iter().enumerate() {
+                row.seq = local + index as u64;
+                writeln!(events, "{}", json!(row)).unwrap();
+            }
+            fs::write(root.join("events.jsonl"), events).unwrap();
+            let out = root.join(format!("report-{local}.zip"));
+            run(&root, Some(&out)).unwrap();
+            let bytes = fs::read(&out).unwrap();
+            fs::remove_file(out).unwrap();
+            bytes
+        };
+
+        let original = export(1, State::Active);
+        assert!(
+            original == export(987654, State::Active),
+            "local details changed the shared ZIP"
+        );
+        assert!(
+            original != export(1, State::Idle),
+            "the shared ZIP lost the node state change"
+        );
+    }
+
+    #[test]
     fn preview_matches_zip_and_only_exports_whitelisted_data() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
