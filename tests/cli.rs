@@ -403,6 +403,10 @@ fn malformed_mark_replies_leave_acceptance_unconfirmed() {
     for reply in [
         r#"[1,[-1000000000,0]]"#,
         r#"["PRIVATE-rejection"]"#,
+        // Keep duplicate keys on the wire. A JSON map would collapse them before parsing.
+        r#"{"mark_id":1,"mark_id":2,"requested_ns":[-1000000000,0]}"#,
+        r#"{"mark_id":1,"requested_ns":[-1000000000,0],"requested_ns":[-2000000000,0]}"#,
+        r#"{"error":"PRIVATE-first","error":"PRIVATE-second"}"#,
         r#"{"mark_id":1,"requested_ns":[-1000000000,0],"error":"PRIVATE-conflict"}"#,
         r#"{"mark_id":1,"requested_ns":[-1000000000,0]}PRIVATE-trailing"#,
         r#"{"error":"PRIVATE-truncated"#,
@@ -428,6 +432,7 @@ fn malformed_mark_replies_leave_acceptance_unconfirmed() {
         let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let error = payload["error"].as_str().unwrap();
         assert!(error.contains("Invalid mark reply") && error.contains("Saved mark"));
+        assert!(error.contains("before retrying"));
         assert!(payload.get("result").is_none());
         assert!(!payload.to_string().contains("PRIVATE"));
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
