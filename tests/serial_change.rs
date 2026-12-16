@@ -13,6 +13,7 @@ use std::{
 
 enum Stop {
     SaveConflict,
+    TargetLossWithConflict,
     ClosedStderr,
     ReplaceTarget,
     InvalidUpdate,
@@ -126,14 +127,20 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             );
             kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
         }
-        Stop::SaveConflict => {
+        Stop::SaveConflict | Stop::TargetLossWithConflict => {
             fs::write(dir.join("cuts/2"), "existing").unwrap();
             fs::create_dir(dir.join("cuts/4")).unwrap();
             for _ in 2..=4 {
                 let output = cli().args(["mark", "--event", "dropout"]).output().unwrap();
                 assert!(output.status.success());
             }
-            kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
+            if matches!(stop, Stop::TargetLossWithConflict) {
+                input
+                    .write_all(&serde_json::to_vec(&batch(42)).unwrap())
+                    .unwrap();
+            } else {
+                kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
+            }
         }
         Stop::InvalidUpdate => {
             // Leave the pipe open so EOF cannot trigger the shutdown.
@@ -214,7 +221,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         assert_eq!(payload["error"], "interrupted; saved marks [1, 2]");
         assert!(dir.join("cuts/2/events.jsonl").is_file());
     }
-    if matches!(stop, Stop::SaveConflict) {
+    if matches!(stop, Stop::SaveConflict | Stop::TargetLossWithConflict) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         assert_eq!(payload["saved_mark_ids"], json!([1, 3]));
         let progress = std::io::read_to_string(monitor.stderr.take().unwrap()).unwrap();
@@ -238,7 +245,18 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         let third: Value =
             serde_json::from_slice(&fs::read(dir.join("cuts/3/manifest.json")).unwrap()).unwrap();
         assert_eq!(third["mark_id"], 3);
-        assert_eq!(third["stop"], "interrupted");
+        if matches!(stop, Stop::TargetLossWithConflict) {
+            assert!(
+                error.contains("target disappeared") && error.contains("naberius doctor"),
+                "{error}"
+            );
+            assert_eq!(third["stop"], "disconnected");
+        } else {
+            assert!(error.contains("interrupted"), "{error}");
+            assert_eq!(third["stop"], "interrupted");
+        }
+        assert_eq!(error.matches("saved marks").count(), 1);
+        assert!(progress.contains(error), "{progress}");
     }
     assert_mode("cuts/1", 0o700);
     assert_mode("cuts/1/events.jsonl", 0o600);
@@ -392,6 +410,13 @@ fn subscription_loss_does_not_count_batches_as_events() {
     assert_eq!(manifest["gaps"], 1);
     let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
     assert_eq!(gap.get("lost"), Some(&Value::Null));
+}
+
+#[test]
+fn save_conflicts_preserve_the_target_loss_diagnostic() {
+    let (code, manifest, _) = marked_window(Stop::TargetLossWithConflict, "60s");
+    assert_eq!(code, 1);
+    assert_eq!(manifest["stop"], "disconnected");
 }
 
 #[test]
