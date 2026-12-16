@@ -118,7 +118,7 @@ These are the default settings. If the default input changed just before a conne
 
 If the window contains no load samples, CPU and memory usage are unknown. If the capture does not identify every sample as PC-wide, the report skips the PC-wide summary.
 
-When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Use those times to find the samples in `timeline.csv`. The report tells you if the peak CPU reading spans the mark. If the peak does not span the mark, the report also gives the average and time range of the first CPU reading that spans it, if any. For each of these readings, the report notes if the measurement began before the saved window. A high reading alone cannot explain a dropout.
+When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Each reported reading includes its line number in `timeline.csv`, so you can distinguish samples with the same timestamp. The report tells you if the peak CPU reading spans the mark. If the peak does not span the mark, the report also gives the average and time range of the first CPU reading that spans it, if any. For each of these readings, the report notes if the measurement began before the saved window. A high reading alone cannot explain a dropout.
 
 If a window has multiple link additions or multiple removals and no gaps, `report.md` points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. Use the line number in `report.md` to check the endpoints in `timeline.csv`, even if the same link alias appears several times.
 

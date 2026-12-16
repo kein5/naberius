@@ -514,17 +514,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                         && let Some(ns) = r.interval_ns
                         && ns > r.t_ns
                     {
-                        cpu_across_mark = Some((cpu, r.t_ns - ns, r.t_ns));
+                        cpu_across_mark = Some((cpu, r.t_ns - ns, r.t_ns, index + 2));
                     }
                     // Rows are chronological. Keep the first sample in a tie.
-                    if highest_cpu.is_none_or(|(best, _, _)| cpu > best) {
-                        highest_cpu = Some((cpu, r.t_ns, r.interval_ns));
+                    if highest_cpu.is_none_or(|(best, _, _, _)| cpu > best) {
+                        highest_cpu = Some((cpu, r.t_ns, r.interval_ns, index + 2));
                     }
                 }
                 if let Some(bytes) = r.memory_bytes {
                     memory_readings += 1;
-                    if highest_memory.is_none_or(|(best, _)| bytes > best) {
-                        highest_memory = Some((bytes, r.t_ns));
+                    if highest_memory.is_none_or(|(best, _, _)| bytes > best) {
+                        highest_memory = Some((bytes, r.t_ns, index + 2));
                     }
                 }
             }
@@ -885,7 +885,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let mut note = format!(
             "\n\nLoad samples in timeline.csv cover the whole host. CPU usage was available in {cpu_readings} of {host_samples} and memory usage in {memory_readings} of {host_samples}. The cpu_permille column uses 1000 for 100% CPU usage."
         );
-        if let Some((cpu, time, interval)) = highest_cpu {
+        if let Some((cpu, time, interval, line)) = highest_cpu {
             write!(
                 note,
                 " Highest observed host CPU usage was {:.1}%",
@@ -897,7 +897,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 let start = i128::from(time) - i128::from(ns);
                 write!(
                     note,
-                    " over {} ms from {} ms to {} ms.",
+                    " over {} ms from {} ms to {} ms on line {line} of timeline.csv.",
                     milliseconds(ns),
                     milliseconds(start),
                     milliseconds(time)
@@ -906,7 +906,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             } else {
                 write!(
                     note,
-                    " at {} ms. The start time of this CPU sample is unknown.",
+                    " at {} ms on line {line} of timeline.csv. The start time of this CPU sample is unknown.",
                     milliseconds(time)
                 )
                 .unwrap();
@@ -919,12 +919,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             if interval.is_some_and(|ns| ns > time - lo) {
                 note.push_str(BEFORE_WINDOW);
             }
-            if let Some((reading, start, end)) = cpu_across_mark
+            if let Some((reading, start, end, line)) = cpu_across_mark
                 && !peak_spans_mark
             {
                 write!(
                     note,
-                    " The first CPU reading spanning the mark averaged {:.1}% from {} ms to {} ms.",
+                    " The first CPU reading spanning the mark averaged {:.1}% from {} ms to {} ms on line {line} of timeline.csv.",
                     f64::from(reading) / 10.0,
                     milliseconds(start),
                     milliseconds(end)
@@ -935,10 +935,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 }
             }
         }
-        if let Some((bytes, time)) = highest_memory {
+        if let Some((bytes, time, line)) = highest_memory {
             write!(
                 note,
-                " Highest observed host memory usage was {bytes} bytes at {:.6} ms.",
+                " Highest observed host memory usage was {bytes} bytes at {:.6} ms on line {line} of timeline.csv.",
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
@@ -1560,6 +1560,10 @@ mod tests {
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
             assert!(report.contains("Highest observed host CPU usage was 80.0%"));
+            assert!(
+                report.contains("-100.000000 ms on line 2 of timeline.csv"),
+                "{report}"
+            );
             assert_eq!(
                 report.contains("The start time of this CPU sample is unknown."),
                 interval.is_none()
@@ -1635,7 +1639,13 @@ mod tests {
                     cpu_permille: cpu,
                     ..sample
                 };
-                let rows = format!("{}\n{}\n{}\n", json!(peak), json!(mark), json!(other));
+                let later = Record {
+                    seq: other.seq + 1,
+                    ..other
+                };
+                let rows = [peak, mark, other, later]
+                    .map(|row| json!(row).to_string())
+                    .join("\n");
                 fs::write(root.join("events.jsonl"), rows).unwrap();
                 let body = &files(root).unwrap()["report.md"];
                 let show = spans && source == Source::Host && cpu.is_some();
@@ -1646,9 +1656,9 @@ mod tests {
                     "{body}"
                 );
                 if show {
-                    assert!(body.contains("95.0% at -200.000000 ms"));
+                    assert!(body.contains("95.0% at -200.000000 ms on line 2 of timeline.csv"));
                     assert!(body.contains(&format!(
-                        "80.0% from {} ms to 100.000000 ms",
+                        "80.0% from {} ms to 100.000000 ms on line 4 of timeline.csv",
                         start.unwrap()
                     )));
                 }
@@ -1696,9 +1706,10 @@ mod tests {
             t_ns: -1,
             ..complete
         };
-        let cpu_zero = Some("0.0% at -0.000002 ms");
-        let cpu_quarter = Some("25.0% at -0.000002 ms");
-        let memory_peak = Some("4096 bytes at -0.000002 ms");
+        let same_time = Record { seq: 1, ..host };
+        let cpu_zero = Some("0.0% at -0.000002 ms on line 2");
+        let cpu_quarter = Some("25.0% at -0.000002 ms on line 2");
+        let memory_peak = Some("4096 bytes at -0.000002 ms on line 2");
         for (rows, expected, highest, memory_high) in [
             (vec![mark], None, None, None),
             (vec![other, mark], None, None, None),
@@ -1707,7 +1718,7 @@ mod tests {
                 vec![memory_only, mark],
                 Some((1, 0, 1)),
                 None,
-                Some("0 bytes at -0.000001 ms"),
+                Some("0 bytes at -0.000001 ms on line 2"),
             ),
             (vec![host, mark], Some((1, 1, 0)), cpu_quarter, None),
             (vec![missing, mark], Some((1, 0, 0)), None, None),
@@ -1728,15 +1739,21 @@ mod tests {
                 vec![complete, higher_memory, mark],
                 Some((2, 1, 2)),
                 cpu_zero,
-                Some("8192 bytes at -0.000001 ms"),
+                Some("8192 bytes at -0.000001 ms on line 3"),
             ),
             (
                 vec![host, high, mark],
                 Some((2, 2, 0)),
-                Some("87.3% over 1002.345678 ms from -1002.345679 ms to -0.000001 ms"),
+                Some("87.3% over 1002.345678 ms from -1002.345679 ms to -0.000001 ms on line 3"),
                 None,
             ),
             (vec![host, equal, mark], Some((2, 2, 0)), cpu_quarter, None),
+            (
+                vec![complete, same_time, mark],
+                Some((2, 2, 1)),
+                Some("25.0% at -0.000002 ms on line 3"),
+                memory_peak,
+            ),
         ] {
             let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
             let has_samples = rows.iter().any(|row| row.kind == Kind::Load);
@@ -1762,14 +1779,16 @@ mod tests {
                 highest.is_some()
             );
             if let Some(reading) = highest {
-                assert!(body.contains(reading), "{body}");
+                let reading = format!("{reading} of timeline.csv");
+                assert!(body.contains(&reading), "{body}");
             }
             assert_eq!(
                 body.contains("Highest observed host memory usage"),
                 memory_high.is_some()
             );
             if let Some(reading) = memory_high {
-                assert!(body.contains(reading), "{body}");
+                let reading = format!("{reading} of timeline.csv");
+                assert!(body.contains(&reading), "{body}");
             }
             if let Some((total, cpu, memory)) = expected {
                 assert!(body.contains(&format!("CPU usage was available in {cpu} of {total}")));
