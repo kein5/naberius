@@ -307,7 +307,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut mark_position = None;
     let mut gaps = 0u64;
     let mut overflow_gaps = 0u64;
-    let mut gap_after_mark = false;
+    let mut gaps_after_mark = 0u64;
     let mut overflow_before = false;
     let mut overflow_after = false;
     let mut nearest_gap: Option<Record> = None;
@@ -418,7 +418,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
                 // Rows are ordered by (t_ns, seq), including ties at the reference mark.
-                gap_after_mark |= mark_position.is_some();
+                gaps_after_mark += u64::from(mark_position.is_some());
                 if r.op == Op::Overflow {
                     overflow_gaps += 1;
                     // A full subscription queue has no event count. Shorter windows
@@ -643,7 +643,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 let count = gap
                     .lost
                     .map_or_else(|| "unknown".to_owned(), |n| n.to_string());
-                format!(" The lost event count for that row is {count}.")
+                let before = gaps - gaps_after_mark;
+                format!(
+                    " The lost event count for that row is {count}. Gap rows in timeline order ({before} before the reference mark, {gaps_after_mark} after)."
+                )
             } else {
                 String::new()
             };
@@ -942,7 +945,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         } else {
             " Start a new monitoring session with `naberius diagnose`."
         }
-    } else if !gap_after_mark && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted) {
+    } else if gaps_after_mark == 0 && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted)
+    {
         " On the next capture, wait for the corresponding `Saved mark` message before pressing Ctrl+C."
     } else {
         ""
@@ -1628,6 +1632,7 @@ mod tests {
         assert!(unknown.contains("0 link removals, 0 additions, 1 gap."));
         assert!(!unknown.contains("At least"));
         assert!(!unknown.contains("lost event count for that row"));
+        assert!(!unknown.contains("Gap rows in timeline order"));
         assert!(complete.contains("For links from A2 to A3, the observed interval"));
         assert!(complete.contains("800.000001 ms"));
         assert!(complete.contains("from -800.000000 ms to 0.000001 ms"));
@@ -2298,6 +2303,36 @@ mod tests {
             for flag in ["--before", "--after"] {
                 assert_eq!(report.contains(flag), option == Some(flag), "{report}");
             }
+        }
+    }
+
+    #[test]
+    fn tied_gap_rows_are_counted_relative_to_the_selected_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":2,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":2,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let first = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let selected = Record::new(0, Kind::Mark, Op::Dropout, 2);
+        let gap = Record::new(0, Kind::Gap, Op::Overflow, 0);
+        for before in 0..=2 {
+            let mut rows = vec![first, gap, gap];
+            rows.insert(1 + before, selected);
+            let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+            for (seq, mut row) in rows.into_iter().enumerate() {
+                row.seq = seq as u64;
+                writeln!(events, "{}", json!(row)).unwrap();
+            }
+            drop(events);
+            let report = &files(root).unwrap()["report.md"];
+            assert!(
+                report.contains(&format!(
+                    "Gap rows in timeline order ({before} before the reference mark, {} after)",
+                    2 - before
+                )),
+                "{report}"
+            );
         }
     }
 
