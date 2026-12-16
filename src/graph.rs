@@ -275,12 +275,7 @@ impl Graph {
     pub fn identity(&self, id: u64) -> Option<u64> {
         self.node(id).map(|o| o.row.object_id)
     }
-    pub fn changes(
-        &mut self,
-        target: impl Into<Option<u64>>,
-        now: i64,
-        initial: bool,
-    ) -> Vec<Record> {
+    fn upstream_nodes(&self, target: u64) -> BTreeSet<u64> {
         // Index incoming edges once, even when link IDs run against traversal order.
         let mut incoming = BTreeMap::<u64, Vec<u64>>::new();
         for o in self.objects.values() {
@@ -288,9 +283,8 @@ impl Graph {
                 incoming.entry(to).or_default().push(from);
             }
         }
-        // After target loss, emit removals without starting another upstream walk.
-        let mut pending: Vec<_> = target.into().into_iter().collect();
-        let mut nodes: BTreeSet<_> = pending.iter().copied().collect();
+        let mut pending = vec![target];
+        let mut nodes = BTreeSet::from([target]);
         while let Some(to) = pending.pop() {
             if let Some(sources) = incoming.get(&to) {
                 for &from in sources {
@@ -300,6 +294,20 @@ impl Graph {
                 }
             }
         }
+        nodes
+    }
+
+    pub fn changes(
+        &mut self,
+        target: impl Into<Option<u64>>,
+        now: i64,
+        initial: bool,
+    ) -> Vec<Record> {
+        // Target loss still needs path removals and global default updates.
+        let nodes = target
+            .into()
+            .map(|id| self.upstream_nodes(id))
+            .unwrap_or_default();
         let local = |id: Option<u64>| self.identity(id?);
         let default_name = self.default_input.as_ref().map(|(_, name)| name.as_str());
         let mut default_id = None;
@@ -412,6 +420,40 @@ mod tests {
             removed.iter().map(|r| r.object_id).collect::<Vec<_>>(),
             [1, 2, 6, 7, 8]
         );
+    }
+
+    #[test]
+    fn target_loss_retires_the_path_but_still_reports_default_updates() {
+        let mut graph = Graph::default();
+        let mut mic = node(1);
+        mic["info"]["props"]["node.name"] = json!("mic");
+        graph.update(vec![mic, node(2), link(3, 1, 2)]);
+        let path = graph.changes(2, 0, true);
+        assert_eq!(path.len(), 3);
+
+        graph.update(vec![
+            json!({"id":2,"info":null}),
+            json!({"id":4,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]}),
+        ]);
+        let changes = graph.changes(None, 1, false);
+        assert_eq!(changes.len(), 4);
+        for (removed, original) in changes.iter().zip(path) {
+            assert_eq!(
+                *removed,
+                Record {
+                    t_ns: 1,
+                    op: Op::Remove,
+                    ..original
+                }
+            );
+        }
+        let default = changes[3];
+        assert_eq!(
+            (default.kind, default.op, default.to),
+            (Kind::Default, Op::Add, graph.identity(1))
+        );
+        assert!(graph.changes(None, 2, false).is_empty());
     }
 
     #[test]
