@@ -52,6 +52,14 @@ fn capture_error(name: &str, offset: usize, err: serde_json::Error) -> io::Error
     }
     // Serde diagnostics can quote private values from the local capture.
     let line = offset + err.line();
+    if err.is_eof() {
+        return io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Incomplete JSON in {name} at line {line}. Check that the capture was fully saved or copied."
+            ),
+        );
+    }
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
@@ -493,6 +501,37 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn incomplete_json_identifies_the_file_and_line_without_echoing_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"})
+        .to_string();
+        let mark = serde_json::to_string(&Record::new(0, Kind::Mark, Op::Dropout, 1)).unwrap();
+        for (header, tail, location) in [
+            ("", "", "manifest.json at line 1"),
+            ("{\n\"SECRET", "", "manifest.json at line 2"),
+            (manifest.as_str(), "{\"SECRET", "events.jsonl at line 2"),
+            (manifest.as_str(), "\n", "events.jsonl at line 2"),
+        ] {
+            fs::write(root.join("manifest.json"), header).unwrap();
+            fs::write(root.join("events.jsonl"), format!("{mark}\n{tail}")).unwrap();
+            for dest in [None, Some(zip.as_path())] {
+                let err = run(root, dest).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                let message = err.to_string();
+                assert!(
+                    message.starts_with(&format!("Incomplete JSON in {location}.")),
+                    "{message}"
+                );
+                assert!(!message.contains("SECRET"));
+                assert!(!zip.exists());
+            }
+        }
+    }
+
     #[test]
     fn host_sample_bounds_apply_to_preview_and_export() {
         let dir = tempfile::tempdir().unwrap();
