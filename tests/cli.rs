@@ -399,6 +399,42 @@ fn report_explains_when_the_zip_destination_is_a_directory() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn zip_write_failure_explains_the_error_and_leaves_no_partial_file() {
+    let dir = saved_capture();
+    let destination = dir.path().join("PRIVATE-output");
+    std::fs::create_dir(&destination).unwrap();
+    // Limit only the child. Ignore SIGXFSZ so the write returns an error.
+    let output = Command::new("/bin/sh")
+        .current_dir(dir.path())
+        .args(["-c", r#"trap '' XFSZ && ulimit -f 0 && exec "$@""#, "sh"])
+        .arg(env!("CARGO_BIN_EXE_naberius"))
+        .args([
+            "report",
+            ".",
+            "--redact",
+            "--out",
+            "PRIVATE-output/report.zip",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(
+        error.contains("write the ZIP") && error.contains("--out"),
+        "{error}"
+    );
+    assert!(!error.contains("PRIVATE"));
+    // ZipWriter can emit its own finalization diagnostic on drop.
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.trim_end().ends_with(error), "{stderr}");
+    assert!(!stderr.contains("PRIVATE"));
+    assert!(std::fs::read_dir(destination).unwrap().next().is_none());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn failed_stdout_still_confirms_a_saved_zip_but_not_a_preview() {
     let dir = saved_capture();
     for json in [false, true] {

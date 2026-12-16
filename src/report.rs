@@ -941,6 +941,22 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     ]))
 }
 
+fn write_zip(file: &mut fs::File, files: BTreeMap<&'static str, String>) -> io::Result<Vec<Value>> {
+    // Write through File so I/O errors omit the private staging path.
+    let mut zip = ZipWriter::new(BufWriter::new(file));
+    let mut entries = vec![];
+    for (name, body) in files {
+        zip.start_file(
+            name,
+            SimpleFileOptions::default().last_modified_time(zip::DateTime::default()),
+        )?;
+        zip.write_all(body.as_bytes())?;
+        entries.push(json!({"name":name,"bytes":body.len()}));
+    }
+    zip.finish()?.flush()?;
+    Ok(entries)
+}
+
 pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     let files = files(dir)?;
     let Some(out) = out else {
@@ -978,18 +994,12 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
             "Could not create the ZIP ({kind}). Choose a path with --out in an existing directory where you can write."
         ))
     })?;
-    // Write through File so I/O errors omit the private staging path.
-    let mut zip = ZipWriter::new(BufWriter::new(temp.as_file_mut()));
-    let mut entries = vec![];
-    for (name, body) in files {
-        zip.start_file(
-            name,
-            SimpleFileOptions::default().last_modified_time(zip::DateTime::default()),
-        )?;
-        zip.write_all(body.as_bytes())?;
-        entries.push(json!({"name":name,"bytes":body.len()}));
-    }
-    zip.finish()?.flush()?;
+    let entries = write_zip(temp.as_file_mut(), files).map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("Could not write the ZIP ({err}). Check available space and file size limits at the --out destination."),
+        )
+    })?;
     if let Err(err) = temp.persist_noclobber(out) {
         if err.error.kind() == io::ErrorKind::AlreadyExists {
             return Err(occupied());
