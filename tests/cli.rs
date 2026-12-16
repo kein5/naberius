@@ -417,7 +417,7 @@ fn zip_write_failure_explains_the_error_and_leaves_no_partial_file() {
     let long_name = format!("PRIVATE-output/{}", "PRIVATE".repeat(40));
     for (name, hint) in [
         (long_name.as_str(), "shorter"),
-        ("events.jsonl/PRIVATE.zip", "check the ZIP destination"),
+        ("events.jsonl/PRIVATE.zip", "parent directory"),
         ("PRIVATE-output/missing/", "ZIP file name"),
         ("PRIVATE-output/missing/.", "ZIP file name"),
         ("PRIVATE-output/missing/..", "ZIP file name"),
