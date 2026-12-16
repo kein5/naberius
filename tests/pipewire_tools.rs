@@ -268,8 +268,20 @@ fn doctor_reports_failed_dump_without_exposing_its_output() {
 
 #[test]
 fn doctor_identifies_invalid_snapshots_without_echoing_private_values() {
-    for data in [r#""SECRET""#, "[", ""] {
-        let root = mock_dump(&format!("echo '{data}'"));
+    for (data, hint) in [
+        (r#""SECRET""#, "Invalid PipeWire snapshot"),
+        (
+            "[",
+            "Incomplete PipeWire snapshot from pw-dump -N at line 1",
+        ),
+        (
+            "[\n{\"SECRET",
+            "Incomplete PipeWire snapshot from pw-dump -N at line 2",
+        ),
+        ("", "no snapshot"),
+        (" \t\r\n", "no snapshot"),
+    ] {
+        let root = mock_dump(&format!("printf '%s' '{data}'"));
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
             .env("PATH", root.path())
             .args(["doctor", "--json"])
@@ -280,7 +292,7 @@ fn doctor_identifies_invalid_snapshots_without_echoing_private_values() {
         let error = payload["error"].as_str().unwrap();
         assert!(!error.contains("SECRET"), "{error}");
         assert!(
-            error.contains("pw-dump") && error.contains("snapshot"),
+            error.contains("pw-dump -N") && error.contains(hint),
             "{error}"
         );
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
