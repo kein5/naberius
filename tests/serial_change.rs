@@ -127,7 +127,8 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         }
         Stop::SaveConflict => {
             fs::write(dir.join("cuts/2"), "existing").unwrap();
-            for _ in 2..=3 {
+            fs::create_dir(dir.join("cuts/4")).unwrap();
+            for _ in 2..=4 {
                 let output = cli().args(["mark", "--event", "dropout"]).output().unwrap();
                 assert!(output.status.success());
             }
@@ -208,15 +209,24 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     if matches!(stop, Stop::SaveConflict) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         assert_eq!(payload["saved_mark_ids"], json!([1, 3]));
+        let progress = std::io::read_to_string(monitor.stderr.take().unwrap()).unwrap();
+        let mut notices: Vec<_> = progress
+            .lines()
+            .filter_map(|line| line.strip_prefix("Saved mark "))
+            .collect();
+        notices.sort_unstable();
+        assert_eq!(notices, ["1", "3"]);
         let error = payload["error"].as_str().unwrap();
         assert!(
             error.contains("save mark 2")
+                && error.contains("save mark 4")
                 && error.contains("new --out directory")
                 && error.contains("saved marks [1, 3]"),
             "{error}"
         );
         assert_eq!(fs::read_to_string(dir.join("cuts/2")).unwrap(), "existing");
-        assert_eq!(fs::read_dir(dir.join("cuts")).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(dir.join("cuts/4")).unwrap().count(), 0);
+        assert_eq!(fs::read_dir(dir.join("cuts")).unwrap().count(), 4);
         let third: Value =
             serde_json::from_slice(&fs::read(dir.join("cuts/3/manifest.json")).unwrap()).unwrap();
         assert_eq!(third["mark_id"], 3);
@@ -371,7 +381,7 @@ fn subscription_loss_does_not_count_batches_as_events() {
 }
 
 #[test]
-fn save_failure_preserves_marks_before_and_after_the_conflict() {
+fn multiple_save_conflicts_report_each_failure_and_only_confirm_saved_marks() {
     let (code, manifest, _) = marked_window(Stop::SaveConflict, "60s");
     assert_eq!(code, 1);
     assert_eq!(manifest["mark_id"], 1);
