@@ -74,12 +74,26 @@ fn invalid_capture_windows_explain_whole_seconds_and_the_allowed_range() {
 }
 
 #[test]
+fn report_out_only_requests_redact_without_suggesting_preview() {
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .args(["report", "dir", "--out", "report.zip"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let diagnostic = String::from_utf8(output.stderr).unwrap();
+    assert!(diagnostic.contains("--redact"), "{diagnostic}");
+    assert!(!diagnostic.contains("--preview"), "{diagnostic}");
+}
+
+#[test]
 fn invalid_arguments() {
     for args in [
         "mark --event invalid",
         "doctor --target serial:",
         "bench preflight scenario --target serial:18446744073709551616",
         "bench run scenario --target serial:-1 --version v --model m --settings-id s --out dest",
+        "report dir",
+        "report dir --preview --out a.zip",
         "report dir --preview --redact --out a.zip",
         "report dir --redact",
         "bench compare a b --vary model",

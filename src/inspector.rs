@@ -71,7 +71,11 @@ pub(crate) enum Inspector {
         /// Directory for a single mark (e.g. ./cuts/1)
         dir: PathBuf,
         /// Show the redacted files and excluded categories without writing a ZIP
-        #[arg(long,required_unless_present="redact",conflicts_with_all=["redact","out"])]
+        #[arg(
+            long,
+            required_unless_present_any = ["redact", "out"],
+            conflicts_with_all = ["redact", "out"]
+        )]
         preview: bool,
         /// Write the redacted files to a ZIP using --out
         #[arg(long, requires = "out")]
