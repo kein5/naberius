@@ -118,9 +118,11 @@ fn report_guides_users_to_a_complete_capture_directory() {
             assert!(error.contains("single saved mark"));
             assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
             assert!(!error.contains(dir.path().to_str().unwrap()));
+            assert!(!error.contains("PRIVATE"));
             assert!(!zip.exists());
         }
     };
+    check_input("PRIVATE-missing/1", "Capture directory not found");
     check_input(".", "Missing manifest.json");
     let manifest = dir.path().join("manifest.json");
     std::fs::create_dir(&manifest).unwrap();

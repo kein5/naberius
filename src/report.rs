@@ -167,7 +167,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let path = dir.join(name);
         open_capture_file(&path, name).map_err(|err| {
             // Opening a child of a regular file can also return NotFound on Windows.
-            if err.kind() == io::ErrorKind::NotADirectory || dir.is_file() {
+            let directory = dir.metadata();
+            if err.kind() == io::ErrorKind::NotADirectory || directory.as_ref().is_ok_and(|m| m.is_file()) {
                 io::Error::new(
                     io::ErrorKind::NotADirectory,
                     "Report requires a directory path for a single saved mark (e.g. ./cuts/1).",
@@ -178,6 +179,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     format!(
                         "Permission denied opening {name}. Check that you can access the directory for a single saved mark and read this file."
                     ),
+                )
+            } else if err.kind() == io::ErrorKind::NotFound
+                && directory.is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            {
+                io::Error::new(
+                    err.kind(),
+                    "Capture directory not found. Check the path for a single saved mark (e.g. ./cuts/1) and wait for 'Saved mark' in naberius diagnose.",
                 )
             } else if err.kind() == io::ErrorKind::NotFound {
                 io::Error::new(
