@@ -191,6 +191,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed = 0;
     let mut added = 0;
     let mut default_updates = 0;
+    let mut nearest_default_ns: Option<i64> = None;
     let mut path_error = false;
     let mut removal = None;
     let mut interval_ns = None;
@@ -284,7 +285,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     ),
                 ));
             }
-            (Kind::Default, Op::Add | Op::Change | Op::Remove) => default_updates += 1,
+            (Kind::Default, Op::Add | Op::Change | Op::Remove) => {
+                default_updates += 1;
+                // Keep the earlier observation when both are equally close to the mark.
+                if nearest_default_ns.is_none_or(|t| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
+                    nearest_default_ns = Some(r.t_ns);
+                }
+            }
             (Kind::Load, Op::Sample) if r.source == Source::Host => {
                 if r.interval_ns.is_some_and(|ns| ns <= 0) {
                     return Err(io::Error::new(
@@ -456,10 +463,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let suffix = if n == 1 { "" } else { "s" };
         fmt::from_fn(move |f| write!(f, "{n} {noun}{suffix}"))
     };
-    let default_note = if default_updates > 0 {
+    let default_note = if let Some(time) = nearest_default_ns {
         let updates = count(default_updates, "update");
         format!(
-            "\n\nThe timeline records {updates} to the default input reference. Default input records alone do not establish which input the application used."
+            "\n\nThe timeline records {updates} to the default input reference. The recorded update nearest the mark was at {:.6} ms. Default input records alone do not establish which input the application used.",
+            time as f64 / 1e6
         )
     } else {
         String::new()
@@ -891,6 +899,31 @@ mod tests {
             let report = &files(root).unwrap()["report.md"];
             assert_eq!(report.contains("reported an error state"), expected);
             assert_eq!(report.contains("Check the error rows"), expected);
+        }
+    }
+
+    #[test]
+    fn nearest_default_update_uses_mark_relative_time_and_prefers_earlier_ties() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
+            "actual_ns":[-1000000000,1000000000],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let before = Record::new(-500_000_000, Kind::Default, Op::Remove, 0);
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (time, expected) in [
+            (1, "0.000001"),
+            (500_000_000, "-500.000000"),
+            (900_000_000, "-500.000000"),
+        ] {
+            let after = Record::new(time, Kind::Default, Op::Add, 0);
+            let rows = format!("{}\n{}\n{}\n", json!(before), json!(mark), json!(after));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert!(
+                report.contains(&format!("nearest the mark was at {expected} ms")),
+                "{report}"
+            );
         }
     }
 
