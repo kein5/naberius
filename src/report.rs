@@ -318,6 +318,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut host_samples = 0;
     let mut cpu_readings = 0;
     let mut highest_cpu = None;
+    let mut cpu_across_mark = None;
     let mut memory_readings = 0;
     let mut highest_memory = None;
     let mut has_other_load = false;
@@ -498,6 +499,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 host_samples += 1;
                 if let Some(cpu) = r.cpu_permille {
                     cpu_readings += 1;
+                    if cpu_across_mark.is_none()
+                        && r.t_ns > 0
+                        && let Some(ns) = r.interval_ns
+                        && ns > r.t_ns
+                    {
+                        cpu_across_mark = Some((cpu, r.t_ns - ns, r.t_ns));
+                    }
                     // Rows are chronological. Keep the first sample in a tie.
                     if highest_cpu.is_none_or(|(best, _, _)| cpu > best) {
                         highest_cpu = Some((cpu, r.t_ns, r.interval_ns));
@@ -881,11 +889,24 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 )
                 .unwrap();
             }
-            if time > 0 && interval.is_some_and(|ns| ns > time) {
+            let peak_spans_mark = time > 0 && interval.is_some_and(|ns| ns > time);
+            if peak_spans_mark {
                 note.push_str(" This CPU sample includes time both before and after the mark.");
             }
             if interval.is_some_and(|ns| ns > time - lo) {
                 note.push_str(" This CPU sample includes time before the saved window.");
+            }
+            if let Some((reading, start, end)) = cpu_across_mark
+                && !peak_spans_mark
+            {
+                write!(
+                    note,
+                    " The first CPU reading spanning the mark averaged {:.1}% from {} ms to {} ms.",
+                    f64::from(reading) / 10.0,
+                    milliseconds(start),
+                    milliseconds(end)
+                )
+                .unwrap();
             }
         }
         if let Some((bytes, time)) = highest_memory {
@@ -1489,7 +1510,7 @@ mod tests {
     }
 
     #[test]
-    fn peak_cpu_spans_the_mark_only_when_it_includes_time_on_both_sides() {
+    fn cpu_spans_the_mark_only_when_it_includes_time_on_both_sides() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
@@ -1526,6 +1547,36 @@ mod tests {
                 spans,
                 "{end}, {interval:?}"
             );
+
+            let extra = "The first CPU reading spanning the mark";
+            assert!(!report.contains(extra));
+            let peak = Record {
+                cpu_permille: Some(950),
+                ..Record::new(-200_000_000, Kind::Load, Op::Sample, 0)
+            };
+            for (source, cpu) in [
+                (Source::Host, Some(800)),
+                (Source::Host, None),
+                (Source::Registry, Some(800)),
+            ] {
+                let other = Record {
+                    source,
+                    cpu_permille: cpu,
+                    ..sample
+                };
+                let rows = format!("{}\n{}\n{}\n", json!(peak), json!(mark), json!(other));
+                fs::write(root.join("events.jsonl"), rows).unwrap();
+                let body = &files(root).unwrap()["report.md"];
+                let show = spans && source == Source::Host && cpu.is_some();
+                assert_eq!(body.contains(extra), show, "{body}");
+                if show {
+                    assert!(body.contains("95.0% at -200.000000 ms"));
+                    assert!(body.contains(&format!(
+                        "80.0% from {} ms to 100.000000 ms",
+                        start.unwrap()
+                    )));
+                }
+            }
         }
     }
 
