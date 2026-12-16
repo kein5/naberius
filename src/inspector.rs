@@ -20,7 +20,9 @@ fn seconds(value: &str, min: u8, max: u8) -> Result<u8, String> {
         .strip_suffix('s')
         .and_then(|s| s.parse().ok())
         .filter(|n| (min..=max).contains(n))
-        .ok_or_else(|| format!("expected {min}s..{max}s"))
+        .ok_or_else(|| {
+            format!("use whole seconds from {min}s to {max}s with the s suffix (e.g. 10s)")
+        })
 }
 
 pub(crate) fn parse_session(value: &str) -> Result<u32, &'static str> {
