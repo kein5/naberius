@@ -347,8 +347,7 @@ fn stdout_write_failures_return_exit_code_one() {
     }
 }
 
-#[test]
-fn report_summaries_match_the_preview_and_exported_files() {
+fn saved_capture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("manifest.json"),
@@ -358,6 +357,54 @@ fn report_summaries_match_the_preview_and_exported_files() {
         dir.path().join("events.jsonl"),
         r#"{"seq":1,"t_ns":0,"kind":"mark","source":"control","epoch":1,"object_id":1,"generation":1,"op":"dropout"}"#,
     ).unwrap();
+    dir
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_stdout_still_confirms_a_saved_zip_but_not_a_preview() {
+    let dir = saved_capture();
+    for json in [false, true] {
+        let name = format!("PRIVATE-{json}.zip");
+        for export in [false, true] {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_naberius"));
+            cmd.current_dir(dir.path()).args(["report", "."]);
+            if json {
+                cmd.arg("--json");
+            }
+            if export {
+                cmd.args(["--redact", "--out", &name]);
+            } else {
+                cmd.arg("--preview");
+            }
+            let output = cmd
+                .stdout(
+                    std::fs::File::options()
+                        .write(true)
+                        .open("/dev/full")
+                        .unwrap(),
+                )
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(error.contains("Could not write to stdout"));
+            assert!(!error.contains("PRIVATE"));
+            assert_eq!(error.contains("Saved redacted ZIP"), export, "{error}");
+            let path = dir.path().join(&name);
+            if export {
+                let file = std::fs::File::open(path).unwrap();
+                assert_eq!(zip::ZipArchive::new(file).unwrap().len(), 3);
+            } else {
+                assert!(!path.exists());
+            }
+        }
+    }
+}
+
+#[test]
+fn report_summaries_match_the_preview_and_exported_files() {
+    let dir = saved_capture();
     let preview = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
             .current_dir(dir.path())
