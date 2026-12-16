@@ -1343,6 +1343,27 @@ mod tests {
     }
 
     #[test]
+    fn host_counters_accept_the_largest_totals_and_reject_overflow() {
+        let cpu = |extra| {
+            let stat = format!("cpu {} 0 0 0 0 0 0 {extra}", u64::MAX - 1);
+            cpu_counters(stat.as_bytes())
+        };
+        assert_eq!(cpu(1), Some((u64::MAX, 0)));
+        assert_eq!(cpu(2), None);
+
+        let max_kb = u64::MAX / 1024;
+        let memory = |available| {
+            let mem = format!(
+                "MemTotal: {} kB\nMemAvailable: {available} kB\n",
+                max_kb + 1
+            );
+            used_memory(mem.as_bytes())
+        };
+        assert_eq!(memory(1), Some(max_kb * 1024));
+        assert_eq!(memory(0), None);
+    }
+
+    #[test]
     fn missing_host_readings_only_affect_dependent_values() {
         let memory = used_memory("MemTotal: 100 kB\nMemAvailable: 60 kB".as_bytes());
         assert_eq!(memory, Some(40960));
