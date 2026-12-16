@@ -51,12 +51,17 @@ grep -Fxq 'interrupted; saved marks [1]' "$XDG_RUNTIME_DIR/completed-progress"
 "$bin" report "$out/1" --redact --out "$out/test.zip"
 manifest=$(unzip -p "$out/test.zip" manifest.json)
 [[ $manifest == *'"stop":"complete"'* ]]
-unzip -p "$out/test.zip" timeline.csv | awk -F, '
+report=$(unzip -p "$out/test.zip" report.md)
+unzip -p "$out/test.zip" timeline.csv | awk -F, -v report="$report" '
   $2=="node" { role[$3]=$12 }
   $2=="link" && $6=="remove" && $1<0 { src=$4; dst=$5 }
   $2=="mark" && $1==0 { marked=1 }
   $2=="link" && $6=="add" && $1>0 && $5==dst && $4!=src { switched=1; nextsrc=$4 }
-  END { exit !(marked && switched && role[dst]=="target" && role[src]=="upstream" && role[nextsrc]=="upstream") }'
+  END {
+    note="The link from " src " to " dst " was removed. A link from " nextsrc " to " dst " was then added."
+    exit !(marked && switched && role[dst]=="target" && role[src]=="upstream" &&
+           role[nextsrc]=="upstream" && index(report, note))
+  }'
 test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 # Keep the switched link intact across a forced exit and a fresh session.
 links=$(pw-link -lI)
