@@ -211,7 +211,10 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        check_shared_archive(&dir.join("report.zip"));
+        let summary = String::from_utf8(output.stdout).unwrap();
+        assert!(summary.starts_with("Saved redacted ZIP"), "{summary}");
+        assert!(!summary.contains("PRIVATE-"));
+        check_shared_archive(&dir.join("report.zip"), &summary);
     }
     let events: Vec<Value> = rows
         .lines()
@@ -220,7 +223,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     (code, manifest, events)
 }
 
-fn check_shared_archive(path: &std::path::Path) {
+fn check_shared_archive(path: &std::path::Path, summary: &str) {
     let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
     assert_eq!(archive.len(), 3);
     for name in ["manifest.json", "timeline.csv", "report.md"] {
@@ -231,6 +234,8 @@ fn check_shared_archive(path: &std::path::Path) {
             .read_to_string(&mut body)
             .unwrap();
         assert!(!body.contains("PRIVATE-"), "{name}");
+        let entry = format!("{name} ({} bytes)", body.len());
+        assert!(summary.lines().any(|line| line == entry), "{summary}");
         if name == "timeline.csv" {
             assert!(body.lines().any(|line| line.ends_with(",target")));
         }

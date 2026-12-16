@@ -112,6 +112,20 @@ fn run() -> io::Result<ExitCode> {
     let mut out = io::BufWriter::new(io::stdout().lock());
     if cli.json {
         writeln!(out, "{payload}")?;
+    } else if let Some(entries) = payload["result"]["entries"].as_array() {
+        writeln!(
+            out,
+            "Saved redacted ZIP with {} files (uncompressed sizes).",
+            entries.len()
+        )?;
+        for entry in entries {
+            writeln!(
+                out,
+                "{} ({} bytes)",
+                entry["name"].as_str().unwrap(),
+                entry["bytes"]
+            )?;
+        }
     } else if code == 0 {
         let result = &payload["result"];
         if let (Some(id), Some(start), Some(end)) = (
