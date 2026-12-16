@@ -107,14 +107,26 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
     let overlong = invalid.path().join("PRIVATE".repeat(600));
     let file = invalid.path().join("PRIVATE-file");
     fs::write(&file, "keep").unwrap();
-    for runtime in [
+    let cycle = invalid.path().join("PRIVATE-cycle");
+    std::os::unix::fs::symlink(&cycle, &cycle).unwrap();
+    let denied = invalid.path().join("PRIVATE-denied");
+    fs::create_dir(&denied).unwrap();
+    let original = denied.metadata().unwrap().permissions();
+    let mut runtimes = vec![
         "".as_ref(),
         ".".as_ref(),
         "relative".as_ref(),
         missing.as_path(),
         overlong.as_path(),
         file.as_path(),
-    ] {
+        cycle.as_path(),
+    ];
+    if !rustix::process::geteuid().is_root() {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&denied, fs::Permissions::from_mode(0o000)).unwrap();
+        runtimes.push(denied.as_path());
+    }
+    for runtime in runtimes {
         for command in ["mark --event dropout", "diagnose --target app --out cuts"] {
             let work = tempfile::tempdir().unwrap();
             fs::create_dir(work.path().join("relative")).unwrap();
@@ -135,6 +147,9 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
             let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             let error = payload["error"].as_str().unwrap();
             assert!(error.contains("XDG_RUNTIME_DIR"), "{command}: {error}");
+            if runtime == cycle || runtime == denied {
+                assert!(error.contains("$XDG_RUNTIME_DIR/naberius"), "{error}");
+            }
             if runtime == overlong {
                 assert!(error.contains("shorter"), "{command}: {error}");
             }
@@ -142,6 +157,9 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
             assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
         }
     }
+    assert_eq!(fs::read_link(&cycle).unwrap(), cycle);
+    fs::set_permissions(&denied, original).unwrap();
+    assert_eq!(fs::read_dir(&denied).unwrap().count(), 0);
     assert!(!missing.exists());
     assert_eq!(fs::read_to_string(file).unwrap(), "keep");
 }

@@ -154,8 +154,15 @@ fn session_directory(create: bool) -> io::Result<PathBuf> {
             || (err.kind() == io::ErrorKind::NotFound && !runtime.is_dir())
         {
             io::Error::other("XDG_RUNTIME_DIR must point to an existing directory")
-        } else {
+        } else if err.kind() == io::ErrorKind::NotFound {
             err
+        } else {
+            io::Error::new(
+                err.kind(),
+                format!(
+                    "Cannot access $XDG_RUNTIME_DIR/naberius ({err}). Check the runtime directory and its permissions."
+                ),
+            )
         }
     };
     if create
