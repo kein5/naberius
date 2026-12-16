@@ -418,6 +418,9 @@ fn zip_write_failure_explains_the_error_and_leaves_no_partial_file() {
     for (name, hint) in [
         (long_name.as_str(), "shorter"),
         ("events.jsonl/PRIVATE.zip", "check the ZIP destination"),
+        ("PRIVATE-output/missing/", "ZIP file name"),
+        ("PRIVATE-output/missing/.", "ZIP file name"),
+        ("PRIVATE-output/missing/..", "ZIP file name"),
     ] {
         let invalid = export(name);
         assert_eq!(invalid.status.code(), Some(1));
