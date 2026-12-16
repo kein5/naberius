@@ -28,7 +28,9 @@ pw-link mic:capture_MONO app:playback_MONO
 pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
 check_default() {
   local snapshot default_serial
-  snapshot=$("$bin" doctor --target app --json)
+  snapshot=$("$bin" doctor --target "serial:$app_serial" --json)
+  [[ $snapshot == *'"node":"app"'* && $snapshot =~ '"to":'([0-9]+) ]]
+  [[ ${BASH_REMATCH[1]} == "$app_serial" ]]
   [[ $snapshot == *'"default_input":"mic"'* ]] || { echo "Unexpected default input" >&2; return 1; }
   [[ $snapshot =~ '"default_input_serial":'([0-9]+) ]]
   default_serial=${BASH_REMATCH[1]}
@@ -39,8 +41,12 @@ check_default() {
     [[ ${BASH_REMATCH[1]} != "$default_serial" ]]
   fi
 }
+# Use the live serial from doctor for the documented capture workflow.
+snapshot=$("$bin" doctor --target app --json)
+[[ $snapshot =~ '"serial":'([0-9]+) ]]
+app_serial=${BASH_REMATCH[1]}
 check_default linked
-"$bin" diagnose --target app --after 1s --out "$out" 2>"$XDG_RUNTIME_DIR/completed-progress" &
+"$bin" diagnose --target "serial:$app_serial" --after 1s --out "$out" 2>"$XDG_RUNTIME_DIR/completed-progress" &
 pid=$!
 for i in {1..100};do test -d "$out" && break; sleep .05;done
 test -d "$out"
