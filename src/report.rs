@@ -321,8 +321,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 if let Some(cpu) = r.cpu_permille {
                     cpu_readings += 1;
                     // Rows are chronological. Keep the first sample in a tie.
-                    if highest_cpu.is_none_or(|(best, _)| cpu > best) {
-                        highest_cpu = Some((cpu, r.t_ns));
+                    if highest_cpu.is_none_or(|(best, _, _)| cpu > best) {
+                        highest_cpu = Some((cpu, r.t_ns, r.interval_ns));
                     }
                 }
                 if let Some(bytes) = r.memory_bytes {
@@ -511,10 +511,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let mut note = format!(
             "\n\nLoad samples in timeline.csv cover the whole host. CPU usage was available in {cpu_readings} of {host_samples} and memory usage in {memory_readings} of {host_samples}. The cpu_permille column uses 1000 for 100% CPU usage."
         );
-        if let Some((cpu, time)) = highest_cpu {
+        if let Some((cpu, time, interval)) = highest_cpu {
+            let span = interval
+                .map(|ns| format!(" over {:.6} ms ending", ns as f64 / 1e6))
+                .unwrap_or_default();
             write!(
                 note,
-                " Highest observed host CPU usage was {:.1}% at {:.6} ms.",
+                " Highest observed host CPU usage was {:.1}%{span} at {:.6} ms.",
                 f64::from(cpu) / 10.0,
                 time as f64 / 1e6
             )
@@ -803,9 +806,14 @@ mod tests {
         let high = Record {
             t_ns: -1,
             cpu_permille: Some(873),
+            interval_ns: Some(1_002_345_678),
             ..host
         };
-        let equal = Record { t_ns: -1, ..host };
+        let equal = Record {
+            t_ns: -1,
+            interval_ns: Some(500_000_000),
+            ..host
+        };
         let higher_memory = Record {
             memory_bytes: Some(8192),
             ..memory_only
@@ -850,7 +858,7 @@ mod tests {
             (
                 vec![host, high, mark],
                 Some((2, 2, 0)),
-                Some("87.3% at -0.000001 ms"),
+                Some("87.3% over 1002.345678 ms ending at -0.000001 ms"),
                 None,
             ),
             (vec![host, equal, mark], Some((2, 2, 0)), cpu_quarter, None),
