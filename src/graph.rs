@@ -41,11 +41,18 @@ impl Graph {
                 self.clear_default_owner(id);
                 continue;
             }
-            let kind = match item["type"].as_str() {
-                Some("PipeWire:Interface:Node") => Kind::Node,
-                Some("PipeWire:Interface:Port") => Kind::Port,
-                Some("PipeWire:Interface:Link") => Kind::Link,
-                Some("PipeWire:Interface:Metadata") => {
+            let Some(interface) = item["type"]
+                .as_str()
+                .and_then(|s| s.strip_prefix("PipeWire:Interface:"))
+            else {
+                continue;
+            };
+            let kind = match interface {
+                "" => continue,
+                "Node" => Kind::Node,
+                "Port" => Kind::Port,
+                "Link" => Kind::Link,
+                "Metadata" => {
                     // Registry IDs can change interfaces without an intervening removal.
                     self.objects.remove(&id);
                     // Monitor batches contain deltas. An empty array doesn't identify the deleted key.
@@ -61,7 +68,12 @@ impl Graph {
                     }
                     continue;
                 }
-                _ => continue,
+                _ => {
+                    // The new interface is not tracked, but it owns this ID now.
+                    self.objects.remove(&id);
+                    self.clear_default_owner(id);
+                    continue;
+                }
             };
             let info = &item["info"];
             let p = &info["props"];
@@ -418,6 +430,43 @@ mod tests {
         let restored = changes.iter().find(|r| r.kind == Kind::Node).unwrap();
         assert_ne!(restored.object_id, original);
         assert_eq!(restored.generation, 2);
+    }
+
+    #[test]
+    fn untracked_interfaces_retire_the_previous_registry_owner() {
+        let mut graph = Graph::default();
+        graph.update(vec![
+            node(1),
+            json!({
+                "id":2, "type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]
+            }),
+        ]);
+        let original = graph.identity(1).unwrap();
+        graph.changes(1, 0, true);
+
+        graph.update(vec![
+            json!({"id":1}),
+            json!({"id":1,"type":"PipeWire:Interface:"}),
+            json!({"id":2,"type":"unknown"}),
+        ]);
+        assert!(graph.changes(1, 1, false).is_empty());
+
+        graph.update(vec![
+            json!({"id":1,"type":"PipeWire:Interface:Client","info":{"props":{"object.serial":201}}}),
+            json!({"id":2,"type":"PipeWire:Interface:Device","info":{"props":{"object.serial":202}}}),
+        ]);
+        assert_eq!(graph.identity(1), None);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        let changes = graph.changes(1, 2, false);
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().all(|r| r.op == Op::Remove));
+
+        graph.update(vec![node(1)]);
+        let restored = graph.changes(1, 3, false);
+        assert_ne!(restored[0].object_id, original);
+        assert_eq!(restored[0].generation, 2);
     }
 
     #[test]
