@@ -269,6 +269,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut mark_position = None;
     let mut gaps = 0u64;
     let mut overflow_gaps = 0u64;
+    let mut overflow_before = false;
+    let mut overflow_after = false;
     let mut nearest_gap: Option<(i64, Op)> = None;
     // At most 65,536 rows can contribute a u64 count each.
     let mut known_losses = 0u128;
@@ -366,7 +368,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         match (r.kind, r.op) {
             (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
-                overflow_gaps += u64::from(r.op == Op::Overflow);
+                if r.op == Op::Overflow {
+                    overflow_gaps += 1;
+                    // A full subscription queue has no event count. Shorter windows
+                    // only help with recorder capacity, not subscription throughput.
+                    if r.lost.is_some_and(|n| n > 0) {
+                        overflow_before |= r.t_ns < 0;
+                        overflow_after |= r.t_ns > 0;
+                    }
+                }
                 if nearest_gap.is_none_or(|(t, _)| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
                     nearest_gap = Some((r.t_ns, r.op));
                 }
@@ -760,6 +770,19 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             },
         )
     };
+    // Keep at least one second on each affected side so a retry still
+    // captures observations on that side of the mark.
+    let overflow_hint = match (
+        overflow_before && m.requested_ns[0] < -1_000_000_000,
+        overflow_after && m.requested_ns[1] > 1_000_000_000,
+    ) {
+        (true, true) => {
+            " To reduce the number of events per mark, try shorter `--before` and `--after` windows."
+        }
+        (true, false) => " To keep fewer events before the mark, try a shorter `--before` window.",
+        (false, true) => " To keep fewer events after the mark, try a shorter `--after` window.",
+        _ => "",
+    };
     let before_hint = if gaps == 0 && lo > m.requested_ns[0] {
         " Start monitoring earlier to capture more history before the next mark."
     } else {
@@ -780,7 +803,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         None => "",
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{link_note}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.{stats_note}\n",
+        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{link_note}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{overflow_hint}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.{stats_note}\n",
         count(removed, "link removal"),
         count(added, "addition"),
         count(gaps, "gap"),
@@ -1813,6 +1836,41 @@ mod tests {
             .collect();
         assert_eq!(roles, ["role", "upstream", "target", ""]);
         assert!(shared.values().all(|body| !body.contains("98765")));
+    }
+
+    #[test]
+    fn overflow_guidance_only_suggests_shortening_the_affected_side_when_possible() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (time, op, lost, before, after, option) in [
+            (-1, Op::Overflow, Some(2), 30, 10, Some("--before")),
+            (1, Op::Overflow, Some(2), 30, 10, Some("--after")),
+            (-1, Op::Overflow, Some(2), 1, 10, None),
+            (1, Op::Overflow, Some(2), 30, 1, None),
+            (0, Op::Overflow, Some(2), 30, 10, None),
+            (1, Op::Overflow, None, 30, 10, None),
+            (-1, Op::Lost, Some(2), 30, 10, None),
+        ] {
+            let manifest = json!({"schema_version":1,"mark_id":1,
+                "requested_ns":[-before * 1_000_000_000i64,after * 1_000_000_000i64],
+                "actual_ns":[-1,1],"stats_available":false,"gaps":1,"stop":"complete"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let mut gap = Record::new(time, Kind::Gap, op, 0);
+            gap.lost = lost;
+            gap.seq = 1;
+            let mut rows = [mark, gap];
+            rows.sort_by_key(|r| r.t_ns);
+            fs::write(
+                root.join("events.jsonl"),
+                format!("{}\n{}\n", json!(rows[0]), json!(rows[1])),
+            )
+            .unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            for flag in ["--before", "--after"] {
+                assert_eq!(report.contains(flag), option == Some(flag), "{report}");
+            }
+        }
     }
 
     #[test]
