@@ -67,4 +67,4 @@ PR 本文には依存先、変更の目的、採用した案と理由、見送�
 
 ## スキルの出典
 
-[backnotprop/pstack](https://github.com/backnotprop/pstack/tree/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills) から選んだ [poteto-mode](../skills/poteto-mode/) を含む13スキルの本体は [skills/](../skills/) に置く。`.agents/skills` と `.claude/skills` はどちらも `../skills` を指す相対シンボリックリンク。更新時は本体を編集し、両方のリンクから読めることを確認する。出典と[ライセンス](pstack-LICENSE)も確認する。
+poteto-modeを含むpstackのスキルを使う作業を始めるたびに、[エージェント用のツール](agent-tools.md)に記載した固定版を取得する。
