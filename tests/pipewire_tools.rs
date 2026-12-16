@@ -282,7 +282,9 @@ fn diagnose_preserves_existing_outputs_and_explains_how_to_retry() {
     fs::create_dir(root.path().join("cuts")).unwrap();
     let saved = root.path().join("cuts/saved");
     fs::write(&saved, "original").unwrap();
+    let long_name = "PRIVATE".repeat(40);
     let mut cases = vec![
+        (long_name.as_str(), "shorter"),
         ("cuts", "new directory"),
         ("cuts/saved", "new directory"),
         ("missing/cuts", "existing parent directory"),

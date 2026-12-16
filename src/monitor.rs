@@ -701,6 +701,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
                 failed(format!("Could not create the output directory ({err}). Choose a new path with --out under a writable parent directory."))
             }
+            _ if err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
+                failed("The output directory path is too long. Choose a shorter path with --out.")
+            }
             _ => failed(err),
         })?;
     crate::diagnostic(format_args!("Ready, session {session}"));
