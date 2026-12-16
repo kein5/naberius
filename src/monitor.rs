@@ -92,7 +92,14 @@ fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
     }
 }
 
-pub fn doctor(target: Option<&str>) -> crate::Outcome {
+fn target_error(details: &mut crate::inspector::Details, snapshot: Value) -> (u8, String) {
+    // Preserve the original error string for clients that already decode it.
+    let error = precondition(&snapshot);
+    details.target_selection = Some(snapshot);
+    error
+}
+
+pub fn doctor(target: Option<&str>, details: &mut crate::inspector::Details) -> crate::Outcome {
     let bytes = doctor_snapshot()?;
     let mut graph = Graph::default();
     let snapshot: Vec<Value> = serde_json::from_slice(&bytes).map_err(|err| {
@@ -113,7 +120,7 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
         result["remnants"] = json!({"refused_session_ids": ids});
     }
     if target.is_some() && !matches!(result["nodes"].as_array(), Some(nodes) if nodes.len() == 1) {
-        return Err(precondition(result));
+        return Err(target_error(details, result));
     }
     Ok(result)
 }
@@ -754,7 +761,7 @@ pub fn diagnose(
     before: u8,
     after: u8,
     out: PathBuf,
-    saved_mark_ids: &mut Option<Vec<u64>>,
+    details: &mut crate::inspector::Details,
 ) -> crate::Outcome {
     let requested = [-i64::from(before) * SECOND, i64::from(after) * SECOND];
     let interrupted = Arc::new(AtomicBool::new(false));
@@ -776,7 +783,7 @@ pub fn diagnose(
     thread::spawn(move || read_batches(reader, tx, &reader_overflow));
     let mut graph = initial_graph(&rx, &interrupted, &overflow)?;
     let Some(id) = graph.unique_target(&target) else {
-        return Err(precondition(graph.doctor(Some(&target))));
+        return Err(target_error(details, graph.doctor(Some(&target))));
     };
     let identity = graph.identity(id);
     let mut recorder = Recorder::new(0, -requested[0], requested[1]);
@@ -813,7 +820,7 @@ pub fn diagnose(
         "Run this command in another terminal when you notice a dropout.\nnaberius mark --event dropout --session {session}"
     ));
     // Distinguish a session with no saved marks from a failure before readiness.
-    let saved = saved_mark_ids.insert(Vec::new());
+    let saved = details.saved_mark_ids.insert(Vec::new());
     let mut previous = read_cpu();
     let mut sampled = now();
     loop {

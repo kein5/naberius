@@ -467,6 +467,7 @@ fn doctor_reports_only_refused_session_sockets_without_removing_them() {
             .unwrap();
         assert!(output.status.success());
         let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(payload.get("target_selection").is_none());
         payload["result"]["remnants"].clone()
     };
     assert_eq!(inspect()["refused_session_ids"], serde_json::json!([]));

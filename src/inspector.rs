@@ -79,32 +79,36 @@ pub(crate) enum Inspector {
         out: Option<PathBuf>,
     },
 }
+
+#[derive(Default)]
+pub(crate) struct Details {
+    pub saved_mark_ids: Option<Vec<u64>>,
+    pub target_selection: Option<serde_json::Value>,
+}
+
 impl Inspector {
-    pub fn run(self) -> (crate::Outcome, Option<Vec<u64>>) {
-        let outcome = match self {
+    pub fn run(self, details: &mut Details) -> crate::Outcome {
+        match self {
             Self::Report { dir, out, .. } => {
                 crate::report::run(&dir, out.as_deref()).map_err(|e| (1, e.to_string()))
             }
             #[cfg(target_os = "linux")]
-            Self::Doctor { target } => crate::monitor::doctor(target.as_deref()),
+            Self::Doctor { target } => crate::monitor::doctor(target.as_deref(), details),
             #[cfg(target_os = "linux")]
             Self::Diagnose {
                 target,
                 before,
                 after,
                 out,
-            } => {
-                let mut saved_mark_ids = None;
-                let outcome =
-                    crate::monitor::diagnose(target, before, after, out, &mut saved_mark_ids);
-                return (outcome, saved_mark_ids);
-            }
+            } => crate::monitor::diagnose(target, before, after, out, details),
             #[cfg(target_os = "linux")]
             Self::Mark { session, .. } => crate::monitor::mark(session),
             #[cfg(not(target_os = "linux"))]
-            _ => crate::unavailable(),
-        };
-        (outcome, None)
+            _ => {
+                let _ = details;
+                crate::unavailable()
+            }
+        }
     }
 }
 

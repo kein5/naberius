@@ -45,6 +45,8 @@ Check the `state` of each node and link before starting a capture. `doctor` uses
 
 Compare `default_input_serial` with each incoming link’s `from` value in `doctor --target` output. An app can use a different input from the default. The serial is `null` if the default is unknown or its node name or serial cannot be matched uniquely.
 
+If `--target` matches no nodes or several nodes, `doctor` and `diagnose` exit with status `4`. With `--json`, read `target_selection.nodes` for the matches and `target_selection.hint` for the next step.
+
 After a forced exit, check `remnants.refused_session_ids` in the `doctor` output. It lists session sockets that refused a connection during the check. An empty list means none refused, and `remnants: null` means the check was unavailable. The check sends no marks and removes no sockets.
 
 **1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory.
