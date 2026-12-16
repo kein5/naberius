@@ -457,18 +457,36 @@ fn diagnose_explains_an_overlong_session_socket_path() {
 }
 
 #[test]
-fn mark_explains_an_overlong_path_to_a_live_session() {
+fn mark_and_doctor_explain_an_overlong_path_to_a_live_session() {
     use std::os::unix::{
         fs::{DirBuilderExt, symlink},
         net::UnixListener,
     };
 
-    let root = tempfile::tempdir().unwrap();
+    let root = mock_app_snapshot();
     let sessions = root.path().join("naberius");
     fs::DirBuilder::new().mode(0o700).create(&sessions).unwrap();
     let _listener = UnixListener::bind(sessions.join("1.sock")).unwrap();
     let runtime = root.path().join("PRIVATE".repeat(16));
     symlink(root.path(), &runtime).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .env("PATH", root.path())
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .args(["doctor", "--target", "app", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let result = &payload["result"];
+    assert_eq!(result["connected"], true);
+    assert!(result["remnants"].is_null());
+    let error = result["remnants_error"].as_str().unwrap();
+    assert!(
+        error.contains("shorter") && error.contains("XDG_RUNTIME_DIR"),
+        "{error}"
+    );
+    assert!(!error.contains("PRIVATE"));
+
     for args in [vec![], vec!["--session", "1"]] {
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
             .env("XDG_RUNTIME_DIR", &runtime)
