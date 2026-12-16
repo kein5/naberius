@@ -144,6 +144,8 @@ fn read_mark_request(mut stream: &UnixStream, deadline: Instant) -> io::Result<b
     }
 }
 
+const SOCKET_PATH_TOO_LONG: &str = "Session socket path is too long. Use a shorter absolute XDG_RUNTIME_DIR for both diagnose and mark.";
+
 fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, String)> {
     let mut selected = None;
     let mut ids = Vec::new();
@@ -171,6 +173,9 @@ fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, 
                 ) =>
             {
                 return Ok(());
+            }
+            Err(e) if e.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
+                return Err(failed(SOCKET_PATH_TOO_LONG));
             }
             Err(e) => return Err(precondition(e)),
         }
@@ -332,12 +337,8 @@ struct Session {
 impl Session {
     fn bind(path: PathBuf) -> io::Result<Self> {
         // The absolute runtime path comes from the environment and cannot contain NUL.
-        let addr = SocketAddr::from_pathname(&path).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Session socket path is too long. Use a shorter absolute XDG_RUNTIME_DIR for both diagnose and mark.",
-            )
-        })?;
+        let addr = SocketAddr::from_pathname(&path)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, SOCKET_PATH_TOO_LONG))?;
         let listener = UnixListener::bind_addr(&addr).map_err(|err| {
             if err.kind() == io::ErrorKind::AddrInUse {
                 io::Error::new(
