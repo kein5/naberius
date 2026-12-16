@@ -113,14 +113,27 @@ impl Graph {
             let info = &item["info"];
             let p = &info["props"];
             self.forget_default_metadata(id);
+            let state = match info["state"].as_str() {
+                Some("running" | "active") => Some(State::Active),
+                Some("paused" | "idle") => Some(State::Idle),
+                Some("error") => Some(State::Error),
+                Some("suspended") => Some(State::Suspended),
+                _ => None,
+            };
             let Some(serial) = p["object.serial"].as_u64() else {
                 // A new interface invalidates the old owner even before we can track its replacement.
-                if self
-                    .objects
-                    .get(&id)
-                    .is_some_and(|old| old.row.kind != kind)
-                {
-                    self.objects.remove(&id);
+                if let Some(old) = self.objects.get_mut(&id) {
+                    if old.row.kind != kind {
+                        self.objects.remove(&id);
+                    } else if matches!(kind, Kind::Node | Kind::Link)
+                        && info.get("props").is_none()
+                        && info["state"].is_string()
+                        && let Some([field]) = info["change-mask"].as_array().map(Vec::as_slice)
+                        && field == "state"
+                    {
+                        // A state-only delta cannot establish identity or replace endpoints.
+                        old.row.state = state;
+                    }
                 }
                 continue;
             };
@@ -140,13 +153,7 @@ impl Graph {
                     ..Record::new(0, kind, Op::Add, self.next)
                 }
             };
-            row.state = match info["state"].as_str() {
-                Some("running" | "active") => Some(State::Active),
-                Some("paused" | "idle") => Some(State::Idle),
-                Some("error") => Some(State::Error),
-                Some("suspended") => Some(State::Suspended),
-                _ => None,
-            };
+            row.state = state;
             // A port's owner is not a fallback for a missing link endpoint.
             let (input, output) = match kind {
                 Kind::Link => (
@@ -539,6 +546,42 @@ mod tests {
         let restored = changes.iter().find(|r| r.kind == Kind::Node).unwrap();
         assert_ne!(restored.object_id, original);
         assert_eq!(restored.generation, 2);
+    }
+
+    #[test]
+    fn state_only_deltas_keep_known_node_and_link_identities() {
+        let mut graph = Graph::default();
+        let delta = |id, kind: &str, state: &str| {
+            json!({
+                "id":id, "type":format!("PipeWire:Interface:{kind}"),
+                "info":{"change-mask":["state"], "state":state}
+            })
+        };
+        let update = delta(1, "Node", "error");
+        assert!(!graph.update(vec![update.clone()]));
+        assert_eq!(graph.identity(1), None);
+
+        graph.update(vec![node(1), node(2), link(3, 1, 2)]);
+        let source = graph.identity(1);
+        let target = graph.identity(2);
+        graph.changes(2, 0, true);
+        assert!(!graph.update(vec![update.clone(), delta(3, "Link", "active")]));
+        let changes = graph.changes(2, 1, false);
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().all(|r| r.op == Op::Change));
+        assert_eq!(Some(changes[0].object_id), source);
+        assert_eq!(changes[0].state, Some(State::Error));
+        assert_eq!(changes[1].state, Some(State::Active));
+        assert_eq!((changes[1].from, changes[1].to), (source, target));
+
+        let mut malformed = delta(1, "Node", "idle");
+        malformed["info"]["props"] = json!({"object.serial":"bad"});
+        let mut mixed = delta(3, "Link", "error");
+        mixed["info"]["change-mask"] = json!(["state", "props"]);
+        graph.update(vec![malformed, delta(3, "Link", "active"), mixed]);
+        assert!(graph.changes(2, 2, false).is_empty());
+        graph.update(vec![json!({"id":1,"info":null}), update]);
+        assert_eq!(graph.identity(1), None);
     }
 
     #[test]
