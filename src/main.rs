@@ -140,10 +140,25 @@ fn run() -> io::Result<ExitCode> {
                 end as f64 / 1e9
             )?;
         } else if let Some(files) = result["files"].as_object() {
+            writeln!(
+                out,
+                "Redacted preview of {} files (uncompressed sizes).",
+                files.len()
+            )?;
+            for (name, body) in files {
+                writeln!(out, "{name} ({} bytes)", body.as_str().unwrap().len())?;
+            }
+            let excluded = result["excluded"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(out, "Excluded {excluded}.\n")?;
             for (name, body) in files {
                 writeln!(out, "--- {name} ---\n{}", body.as_str().unwrap())?;
             }
-            writeln!(out, "Excluded {}", result["excluded"])?;
         } else {
             writeln!(out, "{result:#}")?;
         }

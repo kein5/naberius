@@ -315,3 +315,38 @@ fn stdout_write_failures_return_exit_code_one() {
         );
     }
 }
+
+#[test]
+fn preview_summarizes_shared_files_and_exclusions_before_their_contents() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("manifest.json"),
+        r#"{"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],"actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"}"#,
+    ).unwrap();
+    std::fs::write(
+        dir.path().join("events.jsonl"),
+        r#"{"seq":1,"t_ns":0,"kind":"mark","source":"control","epoch":1,"object_id":1,"generation":1,"op":"dropout"}"#,
+    ).unwrap();
+    let preview = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .current_dir(dir.path())
+            .args(["report", ".", "--preview"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let json: serde_json::Value = serde_json::from_str(&preview(&["--json"])).unwrap();
+    let text = preview(&[]);
+    let (summary, _) = text.split_once("--- ").unwrap();
+    assert!(summary.contains("Redacted preview"));
+    for item in json["result"]["excluded"].as_array().unwrap() {
+        assert!(summary.contains(item.as_str().unwrap()));
+    }
+    for (name, content) in json["result"]["files"].as_object().unwrap() {
+        let body = content.as_str().unwrap();
+        assert!(summary.contains(&format!("{name} ({} bytes)", body.len())));
+        assert!(text.contains(&format!("--- {name} ---\n{body}")));
+    }
+}
