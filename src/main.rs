@@ -79,7 +79,11 @@ fn run() -> io::Result<ExitCode> {
                     io::stdout(),
                     "{}",
                     json!({"schema_version":1,"error":"Invalid arguments"})
-                )?;
+                )
+                .inspect_err(|_| {
+                    // A failed JSON write returns before clap can print the usage error.
+                    let _ = err.print();
+                })?;
             }
             err.exit()
         }

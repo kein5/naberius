@@ -338,6 +338,12 @@ fn failed_stdout_writes_are_io_errors() {
             .unwrap();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(1), "{args}: {error}");
+        if args.starts_with("mark ") {
+            assert!(
+                error.contains("--event") && error.contains("dropout"),
+                "{error}"
+            );
+        }
         assert!(
             error.contains("stdout") && !error.contains("panicked"),
             "{error}"
