@@ -226,7 +226,11 @@ fn refused_session_ids() -> io::Result<Vec<u32>> {
     Ok(ids)
 }
 
-fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, String)> {
+fn connect_session(
+    dir: &Path,
+    session: Option<u32>,
+    details: &mut crate::inspector::Details,
+) -> Result<UnixStream, (u8, String)> {
     let mut selected = None;
     let mut ids = Vec::new();
     let mut check = |id, path: &Path, kind: io::Result<fs::FileType>| {
@@ -276,6 +280,7 @@ fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, 
     }
     if ids.len() > 1 {
         ids.sort_unstable();
+        let ids = details.available_session_ids.insert(ids);
         return Err(precondition(std::fmt::from_fn(|f| {
             write!(
                 f,
@@ -397,12 +402,12 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     }
 }
 
-pub fn mark(session: Option<u32>) -> crate::Outcome {
+pub fn mark(session: Option<u32>, details: &mut crate::inspector::Details) -> crate::Outcome {
     let dir = session_directory(false).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => missing_session(session),
         _ => failed(err),
     })?;
-    let mut stream = connect_session(&dir, session)?;
+    let mut stream = connect_session(&dir, session, details)?;
     stream.write_all(REQUEST).map_err(failed)?;
     stream.shutdown(std::net::Shutdown::Write).map_err(failed)?;
     read_mark_reply(MarkReplyReader {
@@ -1276,7 +1281,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let root = dir.path().to_owned();
         thread::spawn(move || {
-            let _ = tx.send(connect_session(&root, None));
+            let _ = tx.send(connect_session(&root, None, &mut Default::default()));
         });
         let (code, message) = rx
             .recv_timeout(Duration::from_secs(2))
@@ -1286,15 +1291,17 @@ mod tests {
         assert!(message.contains("busy"), "{message}");
 
         let _other = UnixListener::bind(dir.path().join("2.sock")).unwrap();
-        let (_, message) = connect_session(dir.path(), None).unwrap_err();
+        let mut details = crate::inspector::Details::default();
+        let (_, message) = connect_session(dir.path(), None, &mut details).unwrap_err();
+        assert_eq!(details.available_session_ids, Some(vec![1, 2]));
         assert!(message.contains("available IDs: 1, 2"), "{message}");
-        assert!(connect_session(dir.path(), Some(2)).is_ok());
+        assert!(connect_session(dir.path(), Some(2), &mut Default::default()).is_ok());
     }
 
     #[test]
     fn only_live_sessions_require_disambiguation() {
         let dir = tempfile::tempdir().unwrap();
-        let connect = |id| connect_session(dir.path(), id);
+        let connect = |id| connect_session(dir.path(), id, &mut Default::default());
         let stale = dir.path().join("1.sock");
         drop(UnixListener::bind(&stale).unwrap());
         assert_eq!(connect(None).unwrap_err().0, 4);
