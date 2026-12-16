@@ -55,9 +55,17 @@ impl Graph {
                 "Metadata" => {
                     // Registry IDs can change interfaces without an intervening removal.
                     self.objects.remove(&id);
+                    // An omitted name in a delta does not establish a change of owner.
+                    match item["props"]["metadata.name"].as_str() {
+                        Some("default") => (),
+                        Some("") | None => continue,
+                        Some(_) => {
+                            self.clear_default_owner(id);
+                            continue;
+                        }
+                    }
                     // Monitor batches contain deltas. An empty array doesn't identify the deleted key.
-                    if item["props"]["metadata.name"] == "default"
-                        && let Some(values) = item["metadata"].as_array()
+                    if let Some(values) = item["metadata"].as_array()
                         && let Some(source) = values
                             .iter()
                             .rfind(|v| v["subject"] == 0 && v["key"] == "default.audio.source")
@@ -509,6 +517,38 @@ mod tests {
                 .iter()
                 .any(|r| r.kind == Kind::Port && r.op == Op::Add)
         );
+    }
+
+    #[test]
+    fn changing_the_metadata_name_retires_only_the_current_default_owner() {
+        let mut graph = Graph::default();
+        let metadata = |id, name: &str| {
+            json!({
+                "id":id, "type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":name},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]
+            })
+        };
+        let mut mic = node(8);
+        mic["info"]["props"]["node.name"] = json!("mic");
+        graph.update(vec![mic, metadata(31, "default")]);
+        graph.changes(8, 0, true);
+
+        graph.update(vec![
+            metadata(32, "settings"),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata","metadata":[]}),
+        ]);
+        assert_eq!(graph.doctor(None)["default_input"], "mic");
+        assert!(graph.changes(8, 1, false).is_empty());
+
+        graph.update(vec![metadata(31, "settings")]);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        let changes = graph.changes(8, 2, false);
+        assert_eq!(changes.len(), 1);
+        let removed = changes[0];
+        assert_eq!((removed.kind, removed.op), (Kind::Default, Op::Remove));
+        assert_eq!((removed.from, removed.to), (graph.identity(8), None));
+        assert!(graph.changes(8, 3, false).is_empty());
     }
 
     #[test]
