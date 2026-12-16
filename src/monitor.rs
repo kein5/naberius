@@ -512,6 +512,18 @@ fn save(
     requested: [i64; 2],
     stop: Stop,
 ) -> io::Result<()> {
+    let destination = out.join(w.id.to_string());
+    let occupied = || {
+        io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the destination already exists and was left untouched. Start naberius diagnose with a new --out directory for the next capture",
+        )
+    };
+    // Skip writing a full window for a known conflict, even a dangling symlink.
+    // NOREPLACE below still protects against entries created during the write.
+    if destination.symlink_metadata().is_ok() {
+        return Err(occupied());
+    }
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(out)
@@ -551,15 +563,12 @@ fn save(
         rustix::fs::CWD,
         temp.path(),
         rustix::fs::CWD,
-        out.join(w.id.to_string()),
+        destination,
         rustix::fs::RenameFlags::NOREPLACE,
     )
     .map_err(|err| {
         if err == rustix::io::Errno::EXIST {
-            io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "the destination already exists and was left untouched. Start naberius diagnose with a new --out directory for the next capture",
-            )
+            occupied()
         } else {
             err.into()
         }
@@ -1146,6 +1155,28 @@ mod tests {
         assert!(error.contains("--out"), "{error}");
         assert!(saved.is_empty());
         assert!(!out.exists());
+    }
+
+    #[test]
+    fn occupied_mark_paths_preserve_directories_and_dangling_symlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path();
+        let missing = out.join("PRIVATE");
+        fs::create_dir(out.join("1")).unwrap();
+        std::os::unix::fs::symlink(&missing, out.join("2")).unwrap();
+        let mut recorder = Recorder::new(0, SECOND, 0);
+        recorder.mark(0).unwrap();
+        recorder.mark(1).unwrap();
+        let windows = recorder.take(2, false);
+        assert_eq!(windows.len(), 2);
+        for window in windows {
+            let err = save(out, window, None, [-SECOND, 0], Stop::Complete).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+            assert!(!err.to_string().contains("PRIVATE"));
+        }
+        assert!(fs::read_dir(out.join("1")).unwrap().next().is_none());
+        assert_eq!(fs::read_link(out.join("2")).unwrap(), missing);
+        assert!(!missing.exists());
     }
 
     #[test]
