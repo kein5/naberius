@@ -584,11 +584,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 ),
                 (Some(from), Some(next), Some(to)) => {
                     format!(
-                        "\n\nThe link from A{} to A{} was removed. A link from A{} to A{} was then added.",
+                        "\n\nThe link from A{} to A{} was removed at {:.6} ms. A link from A{} to A{} was then added at {:.6} ms.",
                         alias(from),
                         alias(to),
+                        old.t_ns as f64 / 1e6,
                         alias(next),
-                        alias(to)
+                        alias(to),
+                        new.t_ns as f64 / 1e6
                     )
                 }
                 _ => String::new(),
@@ -1236,7 +1238,7 @@ mod tests {
         let switched = report(&[remove, mark, other_source]);
         assert!(
             switched.contains(
-                "The link from A2 to A3 was removed. A link from A5 to A3 was then added."
+                "The link from A2 to A3 was removed at -800.000000 ms. A link from A5 to A3 was then added at 0.000001 ms."
             ),
             "{switched}"
         );
