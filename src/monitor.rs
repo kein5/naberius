@@ -795,7 +795,11 @@ fn used_memory(mut input: impl BufRead) -> Option<u64> {
         if total.is_none()
             && let Some(value) = line.strip_prefix("MemTotal:")
         {
-            total = Some(kb(value)?);
+            let capacity = kb(value)?;
+            if capacity == 0 {
+                return None;
+            }
+            total = Some(capacity);
         } else if available.is_none()
             && let Some(value) = line.strip_prefix("MemAvailable:")
         {
@@ -1631,6 +1635,16 @@ mod tests {
             used_memory(b"MemTotal: 100 kB  \nMemAvailable: 60 kB\t".as_slice()),
             Some(40960)
         );
+    }
+
+    #[test]
+    fn zero_memory_capacity_is_unknown_but_zero_usage_is_valid() {
+        for (total, available, expected) in
+            [(0, 0, None), (100, 100, Some(0)), (100, 0, Some(102400))]
+        {
+            let input = format!("MemTotal: {total} kB\nMemAvailable: {available} kB\n");
+            assert_eq!(used_memory(input.as_bytes()), expected, "{input}");
+        }
     }
 
     #[test]
