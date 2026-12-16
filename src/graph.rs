@@ -279,7 +279,12 @@ impl Graph {
     pub fn identity(&self, id: u64) -> Option<u64> {
         self.node(id).map(|o| o.row.object_id)
     }
-    pub fn changes(&mut self, target: u64, now: i64, initial: bool) -> Vec<Record> {
+    pub fn changes(
+        &mut self,
+        target: impl Into<Option<u64>>,
+        now: i64,
+        initial: bool,
+    ) -> Vec<Record> {
         // Index incoming edges once, even when link IDs run against traversal order.
         let mut incoming = BTreeMap::<u64, Vec<u64>>::new();
         for o in self.objects.values() {
@@ -287,8 +292,9 @@ impl Graph {
                 incoming.entry(to).or_default().push(from);
             }
         }
-        let mut nodes = BTreeSet::from([target]);
-        let mut pending = vec![target];
+        // After target loss, emit removals without starting another upstream walk.
+        let mut pending: Vec<_> = target.into().into_iter().collect();
+        let mut nodes: BTreeSet<_> = pending.iter().copied().collect();
         while let Some(to) = pending.pop() {
             if let Some(sources) = incoming.get(&to) {
                 for &from in sources {

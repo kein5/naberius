@@ -139,10 +139,16 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             }
         }
         Stop::ReplaceTarget => {
+            // No numeric registry ID should become the target after replacement.
+            let mut replacement = batch(42);
+            replacement.as_array_mut().unwrap().push(json!({
+                "id": u64::MAX, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"object.serial": 43}}
+            }));
             // The monitor can exit as soon as it reads the closing bracket.
             // Send the small batch in one pipe write with no trailing newline.
             input
-                .write_all(&serde_json::to_vec(&batch(42)).unwrap())
+                .write_all(&serde_json::to_vec(&replacement).unwrap())
                 .unwrap();
         }
         Stop::Interrupt => kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap(),
