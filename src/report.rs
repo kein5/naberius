@@ -229,7 +229,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         if r.kind != Kind::Gap {
             r.lost = None;
         }
-        if !matches!(r.kind, Kind::Node | Kind::Port | Kind::Link | Kind::Default) {
+        if matches!(r.kind, Kind::Node | Kind::Port | Kind::Link | Kind::Default) {
+            if !matches!(r.op, Op::Snapshot | Op::Add | Op::Change | Op::Remove) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Invalid graph operation in events.jsonl at line {}. Expected snapshot, add, change or remove.",
+                        index + 1
+                    ),
+                ));
+            }
+        } else {
             r.from = None;
             r.to = None;
             r.state = None;
@@ -903,17 +913,25 @@ mod tests {
     }
 
     #[test]
-    fn report_rejects_unrelated_operations_on_gap_rows() {
+    fn report_rejects_unrelated_operations_on_gap_and_graph_rows() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
-            "actual_ns":[-1,0],"stats_available":false,"gaps":1,"stop":"complete"});
-        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         let zip = root.join("report.zip");
-        for op in [Op::Add, Op::Dropout, Op::Sample] {
-            let gap = Record::new(-1, Kind::Gap, op, 0);
-            let rows = format!("{}\n{}\n", json!(gap), json!(mark));
+        for (kind, op) in [
+            (Kind::Link, Op::Dropout),
+            (Kind::Node, Op::Sample),
+            (Kind::Port, Op::Lost),
+            (Kind::Default, Op::Start),
+            (Kind::Gap, Op::Add),
+            (Kind::Gap, Op::Dropout),
+            (Kind::Gap, Op::Sample),
+        ] {
+            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+                "actual_ns":[-1,0],"stats_available":false,"gaps":u64::from(kind == Kind::Gap),"stop":"complete"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let row = Record::new(-1, kind, op, 0);
+            let rows = format!("{}\n{}\n", json!(row), json!(mark));
             fs::write(root.join("events.jsonl"), rows).unwrap();
             for out in [None, Some(zip.as_path())] {
                 let err = run(root, out).unwrap_err();
