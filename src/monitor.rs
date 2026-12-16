@@ -106,10 +106,38 @@ fn target_error(details: &mut crate::inspector::Details, snapshot: Value) -> (u8
     error
 }
 
+// Decode one registry entry at a time so the raw snapshot and a full tree
+// of decoded PipeWire properties do not have to coexist.
+fn parse_snapshot(bytes: &[u8]) -> serde_json::Result<Option<Graph>> {
+    use serde::de::{Deserializer, SeqAccess, Visitor};
+
+    struct Snapshot;
+    impl<'de> Visitor<'de> for Snapshot {
+        type Value = Option<Graph>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a PipeWire registry array")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut entries: A) -> Result<Self::Value, A::Error> {
+            let mut graph = Graph::default();
+            let mut ready = false;
+            while let Some(entry) = entries.next_element::<Value>()? {
+                ready |= graph.update([entry]);
+            }
+            Ok(ready.then_some(graph))
+        }
+    }
+
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    let graph = decoder.deserialize_seq(Snapshot)?;
+    decoder.end()?;
+    Ok(graph)
+}
+
 pub fn doctor(target: Option<&str>, details: &mut crate::inspector::Details) -> crate::Outcome {
     let bytes = doctor_snapshot()?;
-    let mut graph = Graph::default();
-    let snapshot: Vec<Value> = serde_json::from_slice(&bytes).map_err(|err| {
+    let graph = parse_snapshot(&bytes).map_err(|err| {
         if err.is_eof() {
             if bytes.trim_ascii().is_empty() {
                 return failed(
@@ -128,11 +156,12 @@ pub fn doctor(target: Option<&str>, details: &mut crate::inspector::Details) -> 
             err.column()
         ))
     })?;
-    if !graph.update(snapshot) {
+    drop(bytes);
+    let Some(graph) = graph else {
         return Err(precondition(
             "No usable registry entries in the PipeWire snapshot. Run pw-dump -N in the same session to check the connection.",
         ));
-    }
+    };
     let mut result = graph.doctor(target);
     if let Ok(ids) = refused_session_ids() {
         result["remnants"] = json!({"refused_session_ids": ids});
@@ -1068,6 +1097,20 @@ pub fn diagnose(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_applies_every_entry_in_order_and_rejects_trailing_data() {
+        let input = br#"[
+            {"id":1,"type":"PipeWire:Interface:Node","info":{"props":{"object.serial":41}}},
+            {"id":2,"type":"PipeWire:Interface:Node","info":{"props":{"object.serial":42}}},
+            {"id":1,"info":null}
+        ]"#;
+        let graph = parse_snapshot(input).unwrap().unwrap();
+        assert_eq!(graph.unique_target("serial:41"), None);
+        assert_eq!(graph.unique_target("serial:42"), Some(2));
+        assert!(parse_snapshot(&[input.as_slice(), b" []"].concat()).is_err());
+        assert!(parse_snapshot(&input[..input.len() - 1]).is_err());
+    }
 
     #[test]
     fn monitor_exit_matches_the_reason_used_for_pending_windows() {
