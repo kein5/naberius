@@ -305,7 +305,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut mark_position = None;
     let mut gaps = 0u64;
     let mut overflow_gaps = 0u64;
-    let mut gap_at_or_after_mark = false;
+    let mut gap_after_mark = false;
     let mut overflow_before = false;
     let mut overflow_after = false;
     let mut nearest_gap: Option<Record> = None;
@@ -415,7 +415,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         match (r.kind, r.op) {
             (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
-                gap_at_or_after_mark |= r.t_ns >= 0;
+                // Rows are ordered by (t_ns, seq), including ties at the reference mark.
+                gap_after_mark |= mark_position.is_some();
                 if r.op == Op::Overflow {
                     overflow_gaps += 1;
                     // A full subscription queue has no event count. Shorter windows
@@ -912,8 +913,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         } else {
             " Start a new monitoring session with `naberius diagnose`."
         }
-    } else if !gap_at_or_after_mark && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted)
-    {
+    } else if !gap_after_mark && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted) {
         " On the next capture, wait for the corresponding `Saved mark` message before pressing Ctrl+C."
     } else {
         ""
@@ -2666,17 +2666,21 @@ mod tests {
     fn history_gaps_do_not_hide_the_hint_for_an_interrupted_tail() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-30000000000i64,1000000000],
+        let manifest = json!({"schema_version":1,"mark_id":2,"requested_ns":[-30000000000i64,1000000000],
             "actual_ns":[-1,1],"stats_available":false,"gaps":1,"stop":"interrupted"});
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
-        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        for time in [-1, 0, 1] {
+        let earlier = Record::new(-1, Kind::Mark, Op::Dropout, 1);
+        let mark = Record {
+            seq: 2,
+            ..Record::new(0, Kind::Mark, Op::Dropout, 2)
+        };
+        for (time, seq, show_hint) in [(-1, 1, true), (0, 1, true), (0, 3, false), (1, 3, false)] {
             let gap = Record {
-                seq: 1,
+                seq,
                 lost: Some(2),
                 ..Record::new(time, Kind::Gap, Op::Overflow, 0)
             };
-            let mut rows = [mark, gap];
+            let mut rows = [earlier, mark, gap];
             rows.sort_by_key(|r| (r.t_ns, r.seq));
             fs::write(
                 root.join("events.jsonl"),
@@ -2685,7 +2689,11 @@ mod tests {
             .unwrap();
             let report = &files(root).unwrap()["report.md"];
             assert!(report.contains("Check the gap rows"));
-            assert_eq!(report.contains("Saved mark"), time < 0, "{report}");
+            assert_eq!(
+                report.contains("Saved mark"),
+                show_hint,
+                "{time}, {seq}: {report}"
+            );
             assert_eq!(report.contains("shorter `--before`"), time < 0);
         }
     }
