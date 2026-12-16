@@ -639,7 +639,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 _ if r.kind == Kind::Link => "a link",
                 _ => "a node",
             };
-            first_path_error = Some((aliases[&(r.epoch, r.object_id)], r.t_ns, label, r.op));
+            first_path_error = Some((r, label, index + 2));
             tracked_object = Some(r);
         } else if let Some(error) = &tracked_object {
             if r.kind == Kind::Gap || r.epoch != error.epoch {
@@ -945,15 +945,16 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         }
         note
     };
-    let error_note = if let Some((alias, time, label, op)) = first_path_error {
-        let ms = time as f64 / 1e6;
-        let mut note = if op == Op::Snapshot {
+    let error_note = if let Some((error, label, line)) = first_path_error {
+        let alias = aliases[&(error.epoch, error.object_id)];
+        let ms = error.t_ns as f64 / 1e6;
+        let mut note = if error.op == Op::Snapshot {
             format!(
-                "\n\nThe snapshot shows an error state for {label} A{alias} at {ms:.6} ms. It does not tell us when the error began."
+                "\n\nThe snapshot shows an error state for {label} A{alias} at {ms:.6} ms on line {line} of timeline.csv. It does not tell us when the error began."
             )
         } else {
             format!(
-                "\n\nThe first object that reported an error state in timeline.csv was {label} A{alias} at {ms:.6} ms."
+                "\n\nThe first object that reported an error state was {label} A{alias} at {ms:.6} ms on line {line} of timeline.csv."
             )
         };
         if let Some(time) = active_after_error {
@@ -2232,7 +2233,9 @@ mod tests {
             .unwrap();
             let report = &files(root).unwrap()["report.md"];
             assert!(
-                report.contains(&format!("{label} A1 at -0.000001 ms")),
+                report.contains(&format!(
+                    "{label} A1 at -0.000001 ms on line 2 of timeline.csv"
+                )),
                 "{report}"
             );
             assert!(!report.contains("98765"));
@@ -2248,8 +2251,6 @@ mod tests {
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mut link = Record::new(-3, Kind::Link, Op::Add, 42);
         link.from = Some(987654);
-        let mut node = Record::new(-2, Kind::Node, Op::Change, 987654);
-        node.state = Some(State::Error);
         let later = Record {
             t_ns: -1,
             state: Some(State::Error),
@@ -2257,14 +2258,23 @@ mod tests {
             ..link
         };
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        let rows = [link, node, later, mark]
-            .map(|r| json!(r).to_string())
-            .join("\n");
-        fs::write(root.join("events.jsonl"), rows).unwrap();
-        let shared = files(root).unwrap();
-        assert!(shared["timeline.csv"].contains("-0.000002,node,A2,"));
-        assert!(shared["report.md"].contains("A2 at -0.000002 ms"));
-        assert!(!shared["report.md"].contains("987654"));
+        for op in [Op::Snapshot, Op::Change] {
+            let mut node = Record::new(-2, Kind::Node, op, 987654);
+            node.state = Some(State::Error);
+            let rows = [link, node, later, mark]
+                .map(|r| json!(r).to_string())
+                .join("\n");
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let shared = files(root).unwrap();
+            let row = shared["timeline.csv"].lines().nth(2).unwrap();
+            assert!(row.starts_with("-0.000002,node,A2,"), "{row}");
+            let report = &shared["report.md"];
+            assert!(
+                report.contains("A2 at -0.000002 ms on line 3 of timeline.csv"),
+                "{report}"
+            );
+            assert!(!report.contains("987654"));
+        }
     }
 
     #[test]
