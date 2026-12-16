@@ -194,7 +194,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut nearest_default_ns: Option<i64> = None;
     let mut first_path_error = None;
     let mut removal = None;
-    let mut link_times = None;
+    let mut addition = None;
     let mut mark_ids = BTreeSet::new();
     let mut gaps = 0u64;
     let mut nearest_gap_ns: Option<i64> = None;
@@ -386,16 +386,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             (Kind::Link, Op::Add) => {
                 added += 1;
-                if let Some(previous) = removal
-                    && previous.epoch == r.epoch
-                    && r.from.is_some()
-                    && r.from == previous.from
-                    && r.to.is_some()
-                    && r.to == previous.to
-                    && r.t_ns > previous.t_ns
-                {
-                    link_times = Some((previous.t_ns, r.t_ns));
-                }
+                addition = Some(r);
             }
             _ => (),
         }
@@ -465,8 +456,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
         ));
     }
-    let interval = match (removed, added, nearest_gap_ns, link_times) {
-        (_, _, Some(time), _) => {
+    let link_note = match (removed, added, nearest_gap_ns, removal, addition) {
+        (_, _, Some(time), _, _) => {
             let total = match (unknown_loss, known_losses) {
                 (false, n) => n.to_string(),
                 (true, 0) => "unknown".to_owned(),
@@ -478,12 +469,29 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 time as f64 / 1e6
             )
         }
-        (1, 1, None, Some((start, end))) => format!(
-            "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
-            (end - start) as f64 / 1e6,
-            start as f64 / 1e6,
-            end as f64 / 1e6
-        ),
+        (1, 1, None, Some(old), Some(new))
+            if old.epoch == new.epoch && old.t_ns < new.t_ns && old.to == new.to =>
+        {
+            match (old.from, new.from, old.to) {
+                (Some(from), Some(next), Some(_)) if from == next => format!(
+                    "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
+                    (new.t_ns - old.t_ns) as f64 / 1e6,
+                    old.t_ns as f64 / 1e6,
+                    new.t_ns as f64 / 1e6
+                ),
+                (Some(from), Some(next), Some(to)) => {
+                    let alias = |id| aliases[&(old.epoch, id)];
+                    format!(
+                        "\n\nThe link from A{} to A{} was removed. A link from A{} to A{} was then added.",
+                        alias(from),
+                        alias(to),
+                        alias(next),
+                        alias(to)
+                    )
+                }
+                _ => String::new(),
+            }
+        }
         _ => String::new(),
     };
     let count = |n: u64, noun: &'static str| {
@@ -581,7 +589,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         ""
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{interval}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{link_note}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         count(removed, "link removal"),
         count(added, "addition"),
         count(gaps, "gap"),
@@ -942,6 +950,15 @@ mod tests {
             from: Some(6),
             ..add
         };
+        let switched = report(&[remove, mark, other_source]);
+        assert!(
+            switched.contains(
+                "The link from A2 to A3 was removed. A link from A5 to A3 was then added."
+            ),
+            "{switched}"
+        );
+        assert!(!switched.contains("observed interval"));
+        assert!(!complete.contains("was then added"));
         let unknown = |r| Record { from: None, ..r };
         let early_add = Record {
             op: Op::Add,
@@ -953,7 +970,25 @@ mod tests {
         };
         for rows in [
             vec![remove, gap, mark, add],
-            vec![remove, mark, other_source],
+            vec![remove, gap, mark, other_source],
+            vec![unknown(remove), mark, other_source],
+            vec![
+                remove,
+                mark,
+                Record {
+                    epoch: 2,
+                    ..other_source
+                },
+            ],
+            vec![
+                remove,
+                mark,
+                Record {
+                    to: Some(7),
+                    ..other_source
+                },
+            ],
+            vec![remove, Record { t_ns: -1, ..add }, mark, other_source],
             vec![remove, mark, Record { to: Some(6), ..add }],
             vec![remove, mark, Record { epoch: 2, ..add }],
             vec![unknown(remove), mark, unknown(add)],
@@ -961,7 +996,9 @@ mod tests {
             vec![remove, Record { t_ns: -1, ..remove }, mark, add],
             vec![remove, Record { t_ns: -1, ..add }, mark, add],
         ] {
-            assert!(!report(&rows).contains("observed interval"), "{rows:?}");
+            let body = report(&rows);
+            assert!(!body.contains("observed interval"), "{rows:?}");
+            assert!(!body.contains("was then added"), "{rows:?}");
         }
     }
 
