@@ -382,6 +382,38 @@ fn diagnose_explains_an_overlong_session_socket_path() {
 }
 
 #[test]
+fn mark_explains_an_overlong_path_to_a_live_session() {
+    use std::os::unix::{
+        fs::{DirBuilderExt, symlink},
+        net::UnixListener,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let sessions = root.path().join("naberius");
+    fs::DirBuilder::new().mode(0o700).create(&sessions).unwrap();
+    let _listener = UnixListener::bind(sessions.join("1.sock")).unwrap();
+    let runtime = root.path().join("PRIVATE".repeat(16));
+    symlink(root.path(), &runtime).unwrap();
+    for args in [vec![], vec!["--session", "1"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .args(["mark", "--event", "dropout", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{error}");
+        assert!(
+            error.contains("shorter") && error.contains("XDG_RUNTIME_DIR"),
+            "{error}"
+        );
+        assert!(!error.contains("PRIVATE"));
+        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+    }
+}
+
+#[test]
 fn diagnose_preserves_an_occupied_session_path() {
     use std::os::unix::fs::DirBuilderExt;
 
