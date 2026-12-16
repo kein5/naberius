@@ -356,3 +356,37 @@ fn diagnose_explains_an_overlong_session_socket_path() {
             .is_none()
     );
 }
+
+#[test]
+fn diagnose_preserves_an_occupied_session_path() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let root = mock_dump(
+        r#"echo keep > "naberius/$PPID.sock"
+        echo '[{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"app","object.serial":41}}}]'"#,
+    );
+    let sessions = root.path().join("naberius");
+    fs::DirBuilder::new().mode(0o700).create(&sessions).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .current_dir(root.path())
+        .env("PATH", root.path())
+        .env("XDG_RUNTIME_DIR", root.path())
+        .args(["diagnose", "--target", "app", "--out", "cuts", "--json"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let occupied = sessions.join(format!("{}.sock", child.id()));
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(fs::read_to_string(occupied).unwrap(), "keep\n");
+    assert!(!root.path().join("cuts").exists());
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(
+        error.contains("session socket") && error.contains("diagnose again"),
+        "{error}"
+    );
+    assert!(!error.contains(root.path().to_str().unwrap()));
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+}
