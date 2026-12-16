@@ -285,7 +285,11 @@ fn connect_session(
             Err(e) if e.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
                 return Err(failed(SOCKET_PATH_TOO_LONG));
             }
-            Err(e) => return Err(precondition(e)),
+            Err(e) => {
+                return Err(precondition(format!(
+                    "Could not connect to session {id} ({e}). No mark was sent. Check the ID shown after 'Ready, session' in naberius diagnose and select it with --session."
+                )));
+            }
         }
         Ok(())
     };
@@ -1661,6 +1665,21 @@ mod tests {
         let explicit = connect_session(dir.path(), Some(1), &mut Default::default()).unwrap_err();
         assert_eq!(explicit, (code, message));
         assert!(connect_session(dir.path(), Some(2), &mut Default::default()).is_ok());
+    }
+
+    #[test]
+    fn connection_errors_identify_the_session_before_sending_a_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let _socket = std::os::unix::net::UnixDatagram::bind(dir.path().join("42.sock")).unwrap();
+        for session in [None, Some(42)] {
+            let (code, message) =
+                connect_session(dir.path(), session, &mut Default::default()).unwrap_err();
+            assert_eq!(code, 4);
+            for hint in ["session 42", "No mark was sent", "Ready, session"] {
+                assert!(message.contains(hint), "{message}");
+            }
+            assert!(!message.contains(dir.path().to_str().unwrap()));
+        }
     }
 
     #[test]
