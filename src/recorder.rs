@@ -125,6 +125,8 @@ impl Window {
             let count = self.events.len() + 2 - LIMIT;
             let lost = loss_count(&self.events[..count]);
             self.events.drain(..count - 1);
+            // Snapshots plus history can exceed the limit. Keep room for the incoming row.
+            self.events.shrink_to(LIMIT);
             self.start = self.events[1].t_ns;
             let mut gap = Record::new(self.start, Kind::Gap, Op::Overflow, 0);
             gap.seq = self.events[0].seq;
@@ -405,6 +407,23 @@ mod tests {
         assert_eq!(window.events[1023].op, Op::Snapshot);
         assert_eq!(window.events[1024].op, Op::Add);
         assert_eq!(window.events[1025].op, Op::Dropout);
+    }
+
+    #[test]
+    fn trimmed_window_releases_excess_snapshot_capacity() {
+        let mut recorder = Recorder::new(0, 10, 5);
+        for id in 1..=1024 {
+            recorder.push(Record::new(0, Kind::Node, Op::Add, id));
+        }
+        for _ in 0..LIMIT {
+            recorder.push(link(11, Op::Change));
+        }
+        recorder.mark(12).unwrap();
+        let window = &recorder.active[0];
+        assert_eq!(window.events.len(), LIMIT);
+        assert_eq!(window.events[0].lost, Some(1024 + 2));
+        assert_eq!(window.events.last().unwrap().kind, Kind::Mark);
+        assert_eq!(window.events.capacity(), LIMIT);
     }
 
     #[test]
