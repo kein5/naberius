@@ -218,7 +218,7 @@ fn missing_monitor_explains_how_to_find_the_session() {
     let runtime = tempfile::tempdir().unwrap();
     for (args, hint) in [
         (vec![], "Ready, session"),
-        (vec!["--session", "42"], "--session"),
+        (vec!["--session", "42"], "--session 42"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
             .env("XDG_RUNTIME_DIR", runtime.path())
@@ -233,6 +233,7 @@ fn missing_monitor_explains_how_to_find_the_session() {
             error.contains("diagnose") && error.contains(hint),
             "{error}"
         );
+        assert!(error.contains("No mark was sent"), "{error}");
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
         assert!(!runtime.path().join("naberius").exists());
     }
