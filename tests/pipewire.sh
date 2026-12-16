@@ -143,6 +143,7 @@ for id in {1..4}; do
   [[ $manifest == *'"stop":"interrupted"'* ]]
   report=$(unzip -p "$out/$id.zip" report.md)
   [[ $report == *'Partial window.'* && $report == *'Monitoring was interrupted.'* ]]
+  [[ $report == *"mark $id of 4 in timeline.csv"* ]]
   unzip -p "$out/$id.zip" timeline.csv | awk -F, -v id="$id" '
     $2=="mark" {
       count++

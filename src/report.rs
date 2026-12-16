@@ -202,6 +202,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removal = None;
     let mut addition = None;
     let mut mark_ids = BTreeSet::new();
+    let mut mark_position = None;
     let mut gaps = 0u64;
     let mut nearest_gap_ns: Option<i64> = None;
     // At most 65,536 rows can contribute a u64 count each.
@@ -376,6 +377,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 if !mark_ids.insert(r.object_id) {
                     return Err(invalid_mark("Found a duplicate object_id among marks."));
                 }
+                if r.object_id == m.mark_id {
+                    mark_position = Some(mark_ids.len());
+                }
             }
             (Kind::Trial, op) if !matches!(op, Op::Start | Op::Stop) => {
                 return Err(io::Error::new(
@@ -450,12 +454,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             ),
         ));
     }
-    if !mark_ids.contains(&m.mark_id) {
+    let Some(mark_position) = mark_position else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "No mark in events.jsonl matches mark_id in manifest.json. Check that both files came from the same saved mark.",
         ));
-    }
+    };
     if gaps != m.gaps {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -518,7 +522,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         Stop::Interrupted => "\n\nMonitoring was interrupted.",
         Stop::Disconnected => "\n\nMonitoring was lost.",
     };
-    let coverage = if m.actual_ns == m.requested_ns {
+    let mut coverage = if m.actual_ns == m.requested_ns {
         String::new()
     } else {
         let ms = |ns: i64| ns as f64 / 1e6;
@@ -526,6 +530,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let [first, last] = m.actual_ns.map(ms);
         format!("\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms.")
     };
+    if mark_ids.len() > 1 {
+        write!(
+            coverage,
+            "\n\nThe time reference for this window is mark {mark_position} of {} in timeline.csv.",
+            mark_ids.len()
+        )
+        .expect("writing to a String cannot fail");
+    }
     let load_note = if host_samples > 0 && !has_other_load {
         let mut note = format!(
             "\n\nLoad samples in timeline.csv cover the whole host. CPU usage was available in {cpu_readings} of {host_samples} and memory usage in {memory_readings} of {host_samples}. The cpu_permille column uses 1000 for 100% CPU usage."
@@ -1181,6 +1193,7 @@ mod tests {
         let path = root.join("manifest.json");
         fs::write(&path, manifest.to_string()).unwrap();
         let legacy = files(root).unwrap();
+        assert!(!legacy["report.md"].contains("mark 1 of 1"));
         assert!(
             legacy["timeline.csv"]
                 .lines()
@@ -1478,6 +1491,25 @@ mod tests {
             }
             assert!(!zip.exists());
         }
+    }
+
+    #[test]
+    fn simultaneous_marks_use_timeline_order_without_sharing_local_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":993811,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut rows = String::new();
+        for (seq, id) in [(1, 993810), (2, 993811), (3, 993812)] {
+            let mut mark = Record::new(0, Kind::Mark, Op::Dropout, id);
+            mark.seq = seq;
+            writeln!(rows, "{}", json!(mark)).unwrap();
+        }
+        fs::write(root.join("events.jsonl"), rows).unwrap();
+        let shared = files(root).unwrap();
+        assert!(shared["report.md"].contains("mark 2 of 3 in timeline.csv"));
+        assert!(shared.values().all(|body| !body.contains("99381")));
     }
 
     #[test]

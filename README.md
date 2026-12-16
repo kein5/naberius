@@ -90,6 +90,8 @@ bash tests/pipewire.sh
 ## Read the timeline
 
 Inspector saves a window around each mark. If you stop without marking a dropout, it discards the history.
+If a window contains several marks, `report.md` tells you which one sets zero time.
+Count only the `mark` rows in `timeline.csv`, starting at 1.
 
 | Up to 30 seconds before | At the mark | Up to 10 seconds after |
 | :--- | :---: | :--- |
