@@ -21,6 +21,16 @@ struct Object {
     output: Option<u64>,
 }
 impl Graph {
+    fn clear_default_owner(&mut self, id: u64) {
+        if self
+            .default_input
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner == id)
+        {
+            self.default_input = None;
+        }
+    }
+
     pub fn update(&mut self, items: Vec<Value>) {
         for item in items {
             let Some(id) = item["id"].as_u64() else {
@@ -28,13 +38,7 @@ impl Graph {
             };
             if item.get("info") == Some(&Value::Null) {
                 self.objects.remove(&id);
-                if self
-                    .default_input
-                    .as_ref()
-                    .is_some_and(|(owner, _)| *owner == id)
-                {
-                    self.default_input = None;
-                }
+                self.clear_default_owner(id);
                 continue;
             }
             let kind = match item["type"].as_str() {
@@ -42,6 +46,8 @@ impl Graph {
                 Some("PipeWire:Interface:Port") => Kind::Port,
                 Some("PipeWire:Interface:Link") => Kind::Link,
                 Some("PipeWire:Interface:Metadata") => {
+                    // Registry IDs can change interfaces without an intervening removal.
+                    self.objects.remove(&id);
                     // Monitor batches contain deltas. An empty array doesn't identify the deleted key.
                     if item["props"]["metadata.name"] == "default"
                         && let Some(values) = item["metadata"].as_array()
@@ -62,6 +68,7 @@ impl Graph {
             let Some(serial) = p["object.serial"].as_u64() else {
                 continue;
             };
+            self.clear_default_owner(id);
             let mut row = if let Some(old) = self
                 .objects
                 .get(&id)
@@ -377,6 +384,40 @@ mod tests {
         assert_ne!(port.object_id, original);
         assert_eq!(port.generation, 2);
         assert_eq!(port.to, graph.identity(2));
+    }
+
+    #[test]
+    fn metadata_and_nodes_cannot_share_a_reused_registry_id() {
+        let mut graph = Graph::default();
+        graph.update(vec![node(1)]);
+        let original = graph.identity(1).unwrap();
+        graph.changes(1, 0, true);
+
+        graph.update(vec![json!({
+            "id":1, "type":"PipeWire:Interface:Metadata",
+            "props":{"metadata.name":"default"},
+            "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]
+        })]);
+        assert_eq!(graph.identity(1), None);
+        assert_eq!(graph.doctor(None)["default_input"], "mic");
+        let changes = graph.changes(1, 1, false);
+        assert!(
+            changes
+                .iter()
+                .any(|r| r.object_id == original && r.op == Op::Remove)
+        );
+
+        graph.update(vec![node(1)]);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        let changes = graph.changes(1, 2, false);
+        assert!(
+            changes
+                .iter()
+                .any(|r| r.kind == Kind::Default && r.op == Op::Remove)
+        );
+        let restored = changes.iter().find(|r| r.kind == Kind::Node).unwrap();
+        assert_ne!(restored.object_id, original);
+        assert_eq!(restored.generation, 2);
     }
 
     #[test]
