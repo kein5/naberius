@@ -43,7 +43,7 @@ If `pw-dump -N` takes longer than five seconds, `doctor` stops it and exits with
 
 Check the `state` of each node and link before starting a capture. `doctor` uses the same labels as the timeline (`active`, `idle`, `suspended`, and `error`). A missing or unrecognized state appears as `null`.
 
-Compare `default_input_serial` with each incoming link’s `from` value in `doctor --target` output. An app can use a different input from the default. The serial is `null` if the default is unknown or its node name or serial cannot be matched uniquely.
+Compare `default_input_serial` with each incoming link’s `from` value in `doctor --target` output. An app can use a different input from the default. The default serial is `null` if the default is unknown or its node name or serial cannot be matched uniquely. A link’s `from` or `to` is `null` if its node is missing or shares a serial with another node, even outside the filter.
 
 If `--target` matches no nodes or several nodes, `doctor` and `diagnose` exit with status `4`. With `--json`, read `target_selection.nodes` for the matches and `target_selection.hint` for the next step.
 

@@ -184,21 +184,19 @@ impl Graph {
         let (id, _) = matches.next()?;
         matches.next().is_none().then_some(id)
     }
-    fn default_input_serial(&self) -> Option<u64> {
+    fn default_input_serial(&self, counts: &BTreeMap<u64, usize>) -> Option<u64> {
         let (_, name) = self.default_input.as_ref()?;
         // Metadata refers to node.name, even outside the requested target.
         let mut matches = self.targets(None).filter(|(_, node)| node.name == *name);
-        let (id, node) = matches.next()?;
-        if matches.next().is_some()
-            || self
-                .targets(None)
-                .any(|(other, candidate)| other != id && candidate.serial == node.serial)
-        {
-            return None;
-        }
-        Some(node.serial)
+        let (_, node) = matches.next()?;
+        (matches.next().is_none() && counts[&node.serial] == 1).then_some(node.serial)
     }
     pub fn doctor(&self, target: Option<&str>) -> Value {
+        // Serial selectors must be unique even outside the requested target.
+        let mut counts = BTreeMap::new();
+        for (_, node) in self.targets(None) {
+            *counts.entry(node.serial).or_insert(0usize) += 1;
+        }
         let nodes: Vec<_> = self.targets(target).collect();
         let links: Vec<_> = self
             .objects
@@ -213,7 +211,10 @@ impl Graph {
                     })
             })
             .map(|o| {
-                let serial = |id: Option<u64>| self.node(id?).map(|o| o.serial);
+                let serial = |id: Option<u64>| {
+                    let node = self.node(id?)?;
+                    (counts[&node.serial] == 1).then_some(node.serial)
+                };
                 json!({"from":serial(o.output),"to":serial(o.input),"state":o.row.state})
             })
             .collect();
@@ -222,11 +223,6 @@ impl Graph {
                 Some("No matching node. Run naberius doctor to list available nodes.".to_owned())
             }
             (Some(_), [_, _, ..]) => {
-                // A serial selector searches all nodes, including other applications.
-                let mut counts = BTreeMap::new();
-                for (_, node) in self.targets(None) {
-                    *counts.entry(node.serial).or_insert(0usize) += 1;
-                }
                 Some(
                     match nodes.iter().find(|(_, node)| counts[&node.serial] == 1) {
                         Some((_, node)) => format!(
@@ -264,7 +260,7 @@ impl Graph {
             .collect();
         let mut result = json!({"connected":true,
             "default_input":self.default_input.as_ref().map(|(_, name)| name),
-            "default_input_serial":self.default_input_serial(),"statistics":null,"statistics_reason":"unsupported",
+            "default_input_serial":self.default_input_serial(&counts),"statistics":null,"statistics_reason":"unsupported",
             "creation_permission":null,"remnants":null});
         result["nodes"] = Value::Array(nodes);
         result["links"] = Value::Array(links);
@@ -986,6 +982,29 @@ mod tests {
                 .contains("unique application name")
         );
         assert_eq!(graph.unique_target("app1"), Some(1));
+    }
+
+    #[test]
+    fn doctor_only_reports_globally_unique_link_serials() {
+        let mut graph = Graph::default();
+        let mut target = node(2);
+        target["info"]["props"]["application.name"] = json!("app");
+        graph.update(vec![node(1), target, link(3, 1, 2)]);
+        let mut duplicate = node(4);
+        for (serial, from, to) in [
+            (101, Value::Null, json!(102)),
+            (102, json!(101), Value::Null),
+            (104, json!(101), json!(102)),
+        ] {
+            duplicate["info"]["props"]["object.serial"] = json!(serial);
+            graph.update(vec![duplicate.clone()]);
+            for filter in [None, Some("app")] {
+                assert_eq!(
+                    graph.doctor(filter)["links"],
+                    json!([{"from":from,"to":to,"state":null}])
+                );
+            }
+        }
     }
 
     #[test]
