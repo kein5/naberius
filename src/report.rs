@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Write as _},
     fs,
-    io::{self, BufRead, BufReader, Seek, Write},
+    io::{self, BufRead, BufReader, BufWriter, Seek, Write},
     path::Path,
 };
 use zip::{ZipWriter, write::SimpleFileOptions};
@@ -489,7 +489,7 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
             "Could not create the ZIP ({kind}). Choose a path with --out in an existing directory where you can write."
         ))
     })?;
-    let mut zip = ZipWriter::new(&mut temp);
+    let mut zip = ZipWriter::new(BufWriter::new(&mut temp));
     let mut entries = vec![];
     for (name, body) in files {
         zip.start_file(
@@ -499,7 +499,7 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
         zip.write_all(body.as_bytes())?;
         entries.push(json!({"name":name,"bytes":body.len()}));
     }
-    zip.finish()?;
+    zip.finish()?.flush()?;
     if let Err(err) = temp.persist_noclobber(out) {
         if err.error.kind() == io::ErrorKind::AlreadyExists {
             return Err(io::Error::new(
