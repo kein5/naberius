@@ -90,6 +90,9 @@ kill -KILL "$pid"
 status=0
 wait "$pid" 2>/dev/null || status=$?
 test "$status" = 137
+snapshot=$("$bin" doctor --json)
+[[ $snapshot == *'"refused_session_ids":['"$pid"']'* ]]
+test -S "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 check_audio_state
 
 "$bin" diagnose --target app --out "$out/empty" 2>"$out/empty-progress" &

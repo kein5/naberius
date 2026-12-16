@@ -448,3 +448,41 @@ fn diagnose_preserves_an_occupied_session_path() {
     assert!(!error.contains(root.path().to_str().unwrap()));
     assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
 }
+
+#[test]
+fn doctor_reports_only_refused_session_sockets_without_removing_them() {
+    use std::os::unix::{
+        fs::{DirBuilderExt, PermissionsExt, symlink},
+        net::UnixListener,
+    };
+
+    let root = mock_app_snapshot();
+    let sessions = root.path().join("naberius");
+    let inspect = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("PATH", root.path())
+            .env("XDG_RUNTIME_DIR", root.path())
+            .args(["doctor", "--target", "app", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        payload["result"]["remnants"].clone()
+    };
+    assert_eq!(inspect()["refused_session_ids"], serde_json::json!([]));
+    assert!(!sessions.exists());
+    fs::DirBuilder::new().mode(0o700).create(&sessions).unwrap();
+    let _live = UnixListener::bind(sessions.join("1.sock")).unwrap();
+    for name in ["12.sock", "2.sock", "03.sock", "PRIVATE.sock"] {
+        drop(UnixListener::bind(sessions.join(name)).unwrap());
+    }
+    symlink("2.sock", sessions.join("4.sock")).unwrap();
+    fs::write(sessions.join("5.sock"), "keep").unwrap();
+    assert_eq!(
+        inspect(),
+        serde_json::json!({"refused_session_ids": [2, 12]})
+    );
+    assert_eq!(inspect()["refused_session_ids"], serde_json::json!([2, 12]));
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(inspect().is_null());
+}
