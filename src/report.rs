@@ -799,7 +799,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     .unwrap_or_default();
                 format!(" The default input reference{target} was {action}.")
             }
-            (Op::Change, Some(from), Some(to)) if from != to => format!(
+            (Op::Change, Some(from), Some(to)) if from == to => format!(
+                " The default input reference pointed to A{} both before and after this update.",
+                aliases[&(update.epoch, from)]
+            ),
+            (Op::Change, Some(from), Some(to)) => format!(
                 " The default input reference changed from A{} to A{}.",
                 aliases[&(update.epoch, from)],
                 aliases[&(update.epoch, to)]
@@ -2196,6 +2200,7 @@ mod tests {
             (1, None, "0.000001", false),
             (1, before.to, "0.000001", false),
             (500_000_000, None, "-500.000000", true),
+            (500_000_000, before.to, "-500.000000", true),
             (900_000_000, None, "-500.000000", true),
         ] {
             let after = Record {
@@ -2209,6 +2214,13 @@ mod tests {
             assert_eq!(
                 report.contains("The default input reference changed from"),
                 switched
+            );
+            assert_eq!(
+                report.contains(
+                    "The default input reference pointed to A2 both before and after this update."
+                ),
+                !switched && next == before.to,
+                "{report}"
             );
             assert!(!report.contains("87423"));
             assert!(
