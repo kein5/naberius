@@ -257,7 +257,7 @@ fn connect_session(
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
                 if session.is_some() {
                     return Err(precondition(format!(
-                        "Session {id} refused the connection. Check that naberius diagnose is running and use the ID shown after 'Ready, session'."
+                        "Session {id} refused the connection. No mark was sent. Check that naberius diagnose is running and use the ID shown after 'Ready, session'."
                     )));
                 }
                 saw_refusal = true;
@@ -289,7 +289,7 @@ fn connect_session(
         return Err(precondition(std::fmt::from_fn(|f| {
             write!(
                 f,
-                "select one running session with --session (available IDs: {}",
+                "No mark was sent. Select one running session with --session (available IDs: {}",
                 ids[0]
             )?;
             for id in &ids[1..] {
@@ -326,14 +326,14 @@ fn try_connect_session(path: &Path) -> io::Result<UnixStream> {
 }
 
 fn missing_session(session: Option<u32>) -> (u8, String) {
-    precondition(match session {
-        Some(_) => {
-            "No matching running session. Check --session against the ID printed by naberius diagnose."
-        }
-        None => {
-            "No running session found. Start naberius diagnose and wait for 'Ready, session' before marking a dropout."
-        }
-    })
+    match session {
+        Some(id) => precondition(format!(
+            "No running session matches --session {id}. No mark was sent. Check the ID shown after 'Ready, session' in naberius diagnose."
+        )),
+        None => precondition(
+            "No running session found. No mark was sent. Start naberius diagnose and wait for 'Ready, session' before marking a dropout.",
+        ),
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1607,6 +1607,7 @@ mod tests {
         let (code, message) = connect(Some(1)).unwrap_err();
         assert_eq!(code, 4);
         assert!(message.contains("Session 1 refused the connection"));
+        assert!(message.contains("No mark was sent"));
         assert!(message.contains("Ready, session"));
         assert!(!message.contains(dir.path().to_str().unwrap()));
         let selected = connect(None).unwrap();
@@ -1623,7 +1624,7 @@ mod tests {
         assert_eq!(code, 4);
         assert_eq!(
             message,
-            "select one running session with --session (available IDs: 2, 3, 10)"
+            "No mark was sent. Select one running session with --session (available IDs: 2, 3, 10)"
         );
         assert_eq!(
             connect(Some(3)).unwrap().peer_addr().unwrap().as_pathname(),

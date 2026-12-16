@@ -204,7 +204,7 @@ status=0
 test "$status" = 4
 ids="$first, $second"
 if (( first > second )); then ids="$second, $first"; fi
-[[ $(<"$out/ambiguous") == *"--session (available IDs: $ids)" ]]
+[[ $(<"$out/ambiguous") == *"No mark was sent"*"--session (available IDs: $ids)" ]]
 "$bin" mark --event dropout --session "$second"
 kill -INT "$first" "$second"
 for pid in "$first" "$second"; do
