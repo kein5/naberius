@@ -884,6 +884,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 milliseconds(time)
             )
             .expect("writing to a String cannot fail");
+        } else if tracked_object.is_some() {
+            write!(
+                note,
+                " No later active state for A{alias} was recorded in this window."
+            )
+            .expect("writing to a String cannot fail");
         }
         note
     } else {
@@ -907,8 +913,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 "Compare the error and active rows in timeline.csv with the mark."
             } else if removed_after_error.is_some() {
                 "Compare the node's removal with the mark in timeline.csv. A node can leave the monitored path while still present in PipeWire."
+            } else if tracked_object.is_some() {
+                "Check the error rows in timeline.csv against the mark. If the app is still using audio, run `naberius doctor` to check the current state."
             } else if first_path_error.is_some() {
-                "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
+                "Check the error rows in timeline.csv against the mark. The recording cannot track the same object continuously after the error."
             } else if !has_link {
                 if default_updates > 0 {
                     default_hint = " Check whether the app follows the default input or uses a specific device.";
@@ -1839,6 +1847,20 @@ mod tests {
                 ..error
             };
             let middle = Record { t_ns: -2, ..active };
+            manifest["gaps"] = json!(0);
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            for state in [Some(State::Idle), Some(State::Suspended), None] {
+                let rows = [error, Record { state, ..middle }, mark]
+                    .map(|r| json!(r).to_string())
+                    .join("\n");
+                fs::write(root.join("events.jsonl"), rows).unwrap();
+                let body = &files(root).unwrap()["report.md"];
+                assert!(
+                    body.contains("No later active state for A1 was recorded in this window."),
+                    "{body}"
+                );
+                assert!(body.contains("check the current state"));
+            }
             // Keep the caveat when a later event takes priority in the next check.
             for later in [
                 Record::new(-1, Kind::Link, Op::Remove, 99),
@@ -1917,6 +1939,12 @@ mod tests {
                     usize::from(expected.is_some()),
                     "{row:?}"
                 );
+                assert!(!body.contains("No later active state"), "{row:?}");
+                if row.op == Op::Change
+                    && (row.generation != error.generation || row.epoch != error.epoch)
+                {
+                    assert!(body.contains("cannot track the same object continuously"));
+                }
                 let removed = row.op == Op::Remove && row.generation == error.generation;
                 assert_eq!(
                     body.contains("A1 left the monitored path at -0.000002 ms"),
