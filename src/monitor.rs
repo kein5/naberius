@@ -46,6 +46,7 @@ const SECOND: i64 = 1_000_000_000;
 pub fn doctor(target: Option<&str>) -> crate::Outcome {
     let output = pw_dump_command()
         .arg("-N")
+        .stderr(Stdio::null())
         .output()
         .map_err(pw_dump_error)?;
     if !output.status.success() {

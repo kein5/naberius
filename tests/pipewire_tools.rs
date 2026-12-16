@@ -211,6 +211,24 @@ fn doctor_requires_registry_state_before_reporting_a_connection() {
 }
 
 #[test]
+fn doctor_discards_dump_stderr_at_the_source() {
+    let root = mock_dump(
+        r#"[ /proc/self/fd/2 -ef /dev/null ] || exit 1
+        echo PRIVATE >&2
+        echo '[{"id":0,"type":"PipeWire:Interface:Core"}]'"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .env("PATH", root.path())
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["result"]["connected"], true);
+}
+
+#[test]
 fn doctor_reports_failed_dump_without_exposing_its_output() {
     let root = mock_dump("echo SECRET\necho PRIVATE >&2\nexit 17");
     let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
