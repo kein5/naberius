@@ -163,8 +163,9 @@ pub fn doctor(target: Option<&str>, details: &mut crate::inspector::Details) -> 
         ));
     };
     let mut result = graph.doctor(target);
-    if let Ok(ids) = refused_session_ids() {
-        result["remnants"] = json!({"refused_session_ids": ids});
+    match refused_session_ids() {
+        Ok(ids) => result["remnants"] = json!({"refused_session_ids": ids}),
+        Err(err) => result["remnants_error"] = Value::String(err.to_string()),
     }
     if target.is_some() && !matches!(result["nodes"].as_array(), Some(nodes) if nodes.len() == 1) {
         return Err(target_error(details, result));
