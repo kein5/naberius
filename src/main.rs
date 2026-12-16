@@ -113,13 +113,25 @@ fn run() -> io::Result<ExitCode> {
     if cli.json {
         writeln!(out, "{payload}")?;
     } else if code == 0 {
-        if let Some(files) = payload["result"]["files"].as_object() {
+        let result = &payload["result"];
+        if let (Some(id), Some(start), Some(end)) = (
+            result["mark_id"].as_u64(),
+            result["requested_ns"][0].as_i64(),
+            result["requested_ns"][1].as_i64(),
+        ) {
+            writeln!(
+                out,
+                "Accepted mark {id}. Requested {}s before and {}s after the mark.\nWait for 'Saved mark {id}' in naberius diagnose before pressing Ctrl+C.",
+                start.unsigned_abs() as f64 / 1e9,
+                end as f64 / 1e9
+            )?;
+        } else if let Some(files) = result["files"].as_object() {
             for (name, body) in files {
                 writeln!(out, "--- {name} ---\n{}", body.as_str().unwrap())?;
             }
-            writeln!(out, "Excluded {}", payload["result"]["excluded"])?;
+            writeln!(out, "Excluded {}", result["excluded"])?;
         } else {
-            writeln!(out, "{:#}", payload["result"])?;
+            writeln!(out, "{result:#}")?;
         }
     }
     out.flush()?;
