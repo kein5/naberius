@@ -120,7 +120,7 @@ If the window contains no load samples, CPU and memory usage are unknown. If the
 
 When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Use those times to find the samples in `timeline.csv`. The report tells you if the peak CPU reading spans the mark. If the peak does not span the mark, the report also gives the average and time range of the first CPU reading that spans it, if any. For each of these readings, the report notes if the measurement began before the saved window. A high reading alone cannot explain a dropout.
 
-If a window has multiple link additions or multiple removals and no gaps, `report.md` points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. Find the link alias in `timeline.csv` to check its endpoints.
+If a window has multiple link additions or multiple removals and no gaps, `report.md` points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. Use the line number in `report.md` to check the endpoints in `timeline.csv`, even if the same link alias appears several times.
 
 In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If both columns show the same alias, the update still points to the same node. If several nodes share a name, Inspector leaves that input blank. If the nearest default input update has a blank `from` or `to` on a `change` row, `report.md` identifies the unresolved side and shows any known alias. Check the `link` rows to see whether the app’s connection changed too.
 

@@ -310,7 +310,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed_after_error = None;
     let mut removal = None;
     let mut addition = None;
-    let mut nearest_link: Option<Record> = None;
+    let mut nearest_link: Option<(Record, usize)> = None;
     let mut mark_ids = BTreeSet::new();
     let mut mark_position = None;
     let mut gaps = 0u64;
@@ -584,9 +584,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     addition = Some(r);
                 }
                 // Keep the first row in timeline order when distances tie.
-                if nearest_link.is_none_or(|prev| r.t_ns.unsigned_abs() < prev.t_ns.unsigned_abs())
+                if nearest_link
+                    .is_none_or(|(prev, _)| r.t_ns.unsigned_abs() < prev.t_ns.unsigned_abs())
                 {
-                    nearest_link = Some(r);
+                    nearest_link = Some((r, index + 2));
                 }
             }
             _ => (),
@@ -793,14 +794,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
         }
         (2.., _, None, _, _) | (_, 2.., None, _, _) => {
-            let link = nearest_link.expect("counted link notifications");
+            let (link, line) = nearest_link.expect("counted link notifications");
             let action = if link.op == Op::Add {
                 "addition"
             } else {
                 "removal"
             };
             format!(
-                "\n\nOf the link additions and removals, the event nearest the mark was the {action} of A{} at {} ms. Compare the endpoints in timeline.csv to check which links changed.",
+                "\n\nOf the link additions and removals, the event nearest the mark was the {action} of A{} at {} ms on line {line} of timeline.csv. Compare the endpoints to check which links changed.",
                 aliases[&(link.epoch, link.object_id)],
                 milliseconds(link.t_ns)
             )
@@ -1841,7 +1842,9 @@ mod tests {
         };
         let repeated = report(&[remove, near, mark, add]);
         assert!(
-            repeated.contains("nearest the mark was the removal of A4 at -0.000001 ms"),
+            repeated.contains(
+                "nearest the mark was the removal of A4 at -0.000001 ms on line 3 of timeline.csv"
+            ),
             "{repeated}"
         );
         assert!(!repeated.contains("observed interval"));
@@ -1854,7 +1857,9 @@ mod tests {
         };
         let repeated = report(&[earlier_add, mark, change, add]);
         assert!(
-            repeated.contains("nearest the mark was the addition of A1 at 0.000001 ms"),
+            repeated.contains(
+                "nearest the mark was the addition of A1 at 0.000001 ms on line 5 of timeline.csv"
+            ),
             "{repeated}"
         );
         assert!(
