@@ -85,6 +85,7 @@ fn target_errors_explain_how_to_select_one_node() {
                 .unwrap();
             assert_eq!(output.status.code(), Some(4));
             let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert!(payload.get("saved_mark_ids").is_none());
             let error: serde_json::Value =
                 serde_json::from_str(payload["error"].as_str().unwrap()).unwrap();
             assert_eq!(error["nodes"].as_array().unwrap().len(), count);

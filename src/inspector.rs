@@ -80,8 +80,8 @@ pub(crate) enum Inspector {
     },
 }
 impl Inspector {
-    pub fn run(self) -> crate::Outcome {
-        match self {
+    pub fn run(self) -> (crate::Outcome, Option<Vec<u64>>) {
+        let outcome = match self {
             Self::Report { dir, out, .. } => {
                 crate::report::run(&dir, out.as_deref()).map_err(|e| (1, e.to_string()))
             }
@@ -93,12 +93,18 @@ impl Inspector {
                 before,
                 after,
                 out,
-            } => crate::monitor::diagnose(target, before, after, out),
+            } => {
+                let mut saved_mark_ids = None;
+                let outcome =
+                    crate::monitor::diagnose(target, before, after, out, &mut saved_mark_ids);
+                return (outcome, saved_mark_ids);
+            }
             #[cfg(target_os = "linux")]
             Self::Mark { session, .. } => crate::monitor::mark(session),
             #[cfg(not(target_os = "linux"))]
             _ => crate::unavailable(),
-        }
+        };
+        (outcome, None)
     }
 }
 

@@ -161,6 +161,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     let mut queue_overflow = false;
     if matches!(stop, Stop::ReplaceTarget | Stop::Burst) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+        assert_eq!(payload["saved_mark_ids"], json!([1]));
         let error = payload["error"].as_str().unwrap();
         assert!(
             error.contains("saved marks [1]") && !error.contains("PRIVATE-"),
@@ -179,11 +180,13 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     if matches!(stop, Stop::ClosedStderr) {
         assert_eq!(code, 130);
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+        assert_eq!(payload["saved_mark_ids"], json!([1, 2]));
         assert_eq!(payload["error"], "interrupted; saved marks [1, 2]");
         assert!(dir.join("cuts/2/events.jsonl").is_file());
     }
     if matches!(stop, Stop::SaveConflict) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+        assert_eq!(payload["saved_mark_ids"], json!([1, 3]));
         let error = payload["error"].as_str().unwrap();
         assert!(
             error.contains("save mark 2")

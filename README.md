@@ -90,6 +90,8 @@ bash tests/pipewire.sh
 ## Read the timeline
 
 Inspector saves a window around each mark. If you stop without marking a dropout, it discards the history.
+After monitoring starts, `diagnose --json` lists successfully saved marks in `saved_mark_ids` on exit, even after Ctrl+C or a save error. An empty array means nothing was saved. Startup errors omit the field.
+
 If a window contains several marks, `report.md` tells you which one sets zero time.
 Count only the `mark` rows in `timeline.csv`, starting at 1.
 

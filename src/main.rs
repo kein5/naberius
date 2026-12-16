@@ -95,9 +95,9 @@ fn run() -> io::Result<ExitCode> {
             err.exit()
         }
     };
-    let result = match cli.command {
+    let (result, saved_mark_ids) = match cli.command {
         Command::Inspector(cmd) => cmd.run(),
-        Command::Bench(cmd) => cmd.run(),
+        Command::Bench(cmd) => (cmd.run(), None),
     };
     // Move potentially large previews into the response without reserializing them.
     let mut payload = json!({"schema_version":1});
@@ -114,6 +114,9 @@ fn run() -> io::Result<ExitCode> {
     };
     let mut out = io::BufWriter::new(io::stdout().lock());
     if cli.json {
+        if let Some(ids) = saved_mark_ids {
+            payload["saved_mark_ids"] = Value::from_iter(ids);
+        }
         writeln!(out, "{payload}")?;
     } else if let Some(entries) = payload["result"]["entries"].as_array() {
         writeln!(
