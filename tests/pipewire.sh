@@ -208,7 +208,7 @@ check_audio_state
 # With two live monitors, probing the sockets must not mark either session.
 "$bin" diagnose --target app --out "$out/first" --json >"$out/first.json" &
 first=$!
-"$bin" diagnose --target app --before 15s --after 0s --out "$out/second" &
+"$bin" diagnose --target app --before 15s --after 0s --out "$out/second" --json >"$out/second.json" &
 second=$!
 for i in {1..100}; do
   [[ -d $out/first && -d $out/second ]] && break
@@ -221,9 +221,17 @@ test "$status" = 4
 ids="$first, $second"
 if (( first > second )); then ids="$second, $first"; fi
 [[ $(<"$out/ambiguous") == *"No mark was sent"*"--session (available IDs: $ids)" ]]
-reply=$("$bin" mark --event dropout --session "$second" --json)
-for i in {1..100}; do test -f "$out/second/1/manifest.json" && break; sleep .05; done
-manifest=$(<"$out/second/1/manifest.json")
+window='"requested_ns":[-15000000000,0]'
+for id in 1 2; do
+  reply=$("$bin" mark --event dropout --session "$second" --json)
+  [[ $reply =~ '"mark_id":'"$id"[,}] && $reply == *"$window"* ]]
+  path="$out/second/$id/manifest.json"
+  for i in {1..100}; do test -f "$path" && break; sleep .05; done
+  manifest=$(<"$path")
+  [[ $manifest =~ '"mark_id":'"$id"[,}] ]]
+  [[ $manifest == *"$window"* && $manifest == *'"stop":"complete"'* ]]
+  [[ $manifest =~ '"actual_ns":['-?[0-9]+',0]' ]]
+done
 kill -INT "$first" "$second"
 for pid in "$first" "$second"; do
   status=0
@@ -232,11 +240,8 @@ for pid in "$first" "$second"; do
 done
 grep -Fq '"saved_mark_ids":[]' "$out/first.json"
 test -z "$(ls -A "$out/first")"
-window='"requested_ns":[-15000000000,0]'
-[[ $reply =~ '"mark_id":1'[,}] && $reply == *"$window"* ]]
-[[ $manifest == *"$window"* && $manifest == *'"stop":"complete"'* ]]
-[[ $manifest =~ '"actual_ns":['-?[0-9]+',0]' ]]
-test ! -e "$out/second/2"
+grep -Fq '"saved_mark_ids":[1,2]' "$out/second.json"
+test ! -e "$out/second/3"
 check_audio_state
 
 # A default change must not look like a change to the app's existing link.
