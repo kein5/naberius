@@ -1106,6 +1106,12 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
         }
         Ok(_) => return Err(occupied()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) if err.kind() == io::ErrorKind::NotADirectory => {
+            return Err(io::Error::new(
+                err.kind(),
+                "The ZIP path uses a file as a parent directory. Choose an existing directory and a new file name with --out.",
+            ));
+        }
         #[cfg(target_os = "linux")]
         Err(err) if err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
             return Err(io::Error::new(
