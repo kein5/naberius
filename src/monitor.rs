@@ -707,6 +707,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             _ => failed(err),
         })?;
     crate::diagnostic(format_args!("Ready, session {session}"));
+    crate::diagnostic(format_args!(
+        "Run this command in another terminal when you notice a dropout.\nnaberius mark --event dropout --session {session}"
+    ));
     let mut saved = vec![];
     let mut previous = read_cpu();
     let mut sampled = now();

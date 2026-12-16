@@ -51,6 +51,8 @@ target/debug/naberius diagnose --target serial:49 --out ./cuts
 target/debug/naberius mark --event dropout
 ```
 
+If several sessions are running, append `--session ID` using the number printed by `diagnose` in the first terminal. Keep the `target/debug/` prefix when running from the repository root.
+
 **3. Review the report.** Wait for `Saved mark 1` in the first terminal, then press <kbd>Ctrl</kbd>+<kbd>C</kbd> there. Preview the redacted report before deciding what to share.
 
 ```sh

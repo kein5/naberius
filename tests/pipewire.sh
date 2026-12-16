@@ -101,7 +101,7 @@ check_audio_state
 # Interrupt four overlapping windows while they are still collecting events.
 export LC_ALL=C
 overlap="$out/overlap"
-"$bin" diagnose --target app --after 60s --out "$overlap" &
+"$bin" diagnose --target app --after 60s --out "$overlap" 2>"$out/progress" &
 pid=$!
 for i in {1..100}; do test -d "$overlap" && break; sleep .05; done
 test -d "$overlap"
@@ -120,6 +120,8 @@ kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
 test "$status" = 130
+progress=$(<"$out/progress")
+[[ $progress == "Ready, session $pid"$'\n'*"naberius mark --event dropout --session $pid"$'\n'* ]]
 test ! -e "$overlap/5"
 for id in {1..4}; do
   "$bin" report "$overlap/$id" --redact --out "$out/$id.zip"
