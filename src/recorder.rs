@@ -234,7 +234,9 @@ impl Recorder {
     }
     pub fn mark(&mut self, now: i64) -> Result<u64, &'static str> {
         if self.active.len() >= 4 {
-            return Err("four windows already open");
+            return Err(
+                "Mark rejected: four windows already open. Wait for 'Saved mark' in naberius diagnose. A later mark will have a new timestamp.",
+            );
         }
         self.expire(now);
         self.marks += 1;
@@ -349,6 +351,21 @@ mod tests {
             ]
         );
         assert!(w.events.windows(2).all(|p| p[0].seq < p[1].seq));
+    }
+
+    #[test]
+    fn rejected_marks_do_not_reserve_an_id_or_timestamp() {
+        let mut recorder = Recorder::new(0, 30, 10);
+        for t in 0..4 {
+            recorder.mark(t).unwrap();
+        }
+        assert!(recorder.take(10, false).is_empty());
+        assert!(recorder.mark(10).is_err());
+        assert_eq!(recorder.take(11, false).len(), 1);
+        assert_eq!(recorder.mark(11), Ok(5));
+        let window = recorder.take(22, false).pop().unwrap();
+        assert_eq!(window.mark, 11);
+        assert!(!window.events.iter().any(|r| r.t_ns == -1));
     }
 
     #[test]
