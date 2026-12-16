@@ -722,6 +722,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
+            if interval.is_none() {
+                note.push_str(" The start time of this CPU sample is unknown.");
+            }
             if time > 0 && interval.is_some_and(|ns| ns > time) {
                 note.push_str(" This CPU sample includes time both before and after the mark.");
             }
@@ -1219,6 +1222,10 @@ mod tests {
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
             assert!(report.contains("Highest observed host CPU usage was 80.0%"));
+            assert_eq!(
+                report.contains("The start time of this CPU sample is unknown."),
+                interval.is_none()
+            );
             if interval == Some(i64::MAX) {
                 assert!(
                     report.contains("over 9223372036854.775807 ms ending"),
@@ -1359,6 +1366,11 @@ mod tests {
             assert_eq!(
                 body.contains("Host peaks are omitted"),
                 has_samples && expected.is_none()
+            );
+            assert_eq!(
+                body.contains("The start time of this CPU sample is unknown."),
+                highest.is_some_and(|reading| !reading.contains(" over ")),
+                "{body}"
             );
             assert_eq!(
                 body.contains("Highest observed host CPU usage"),
