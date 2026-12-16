@@ -74,6 +74,8 @@ ERR は由来を付けた増分として扱い、カウンタ減少・世代変�
 
 現行の Inspector はドライバー統計を取得しないため、`manifest.json` に `"stats_available": false` と `"statistics_reason": "unsupported"` を記録する。理由のない旧版の記録を共有するときは理由を補わない。
 
+ノード・ポート・リンクの `object_id` と、操作で使う `from`・`to` の参照先 ID は正の整数とする。参照先が不明な場合は null を使う。既定入力行の `object_id` は 0 で、別名を付けない。
+
 ### 共有用 diagnostic.zip
 
 `timeline.csv` の末尾の `role` 列には、監視対象のノードを `target`、上流のノードを `upstream` と記す。ノード以外の行や対象 ID がない旧記録では空欄にする。対象 ID 自体は共有しない。

@@ -384,6 +384,25 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 }
                 _ => (),
             }
+            // Only IDs used for aliases must be positive. Default rows use ID 0.
+            for (field, id) in [
+                (
+                    "object_id",
+                    (r.kind != Kind::Default).then_some(r.object_id),
+                ),
+                ("from", r.from),
+                ("to", r.to),
+            ] {
+                if id == Some(0) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "Invalid {field} in events.jsonl at line {}. Expected a positive graph ID.",
+                            index + 1
+                        ),
+                    ));
+                }
+            }
         } else {
             r.from = None;
             r.to = None;
@@ -1269,6 +1288,49 @@ mod tests {
             }
             assert_eq!(out.exists(), invalid_field.is_none());
         }
+    }
+
+    #[test]
+    fn zero_graph_ids_cannot_become_shared_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = json!(Record::new(0, Kind::Mark, Op::Dropout, 1));
+        for (kind, field) in [
+            (Kind::Node, "object_id"),
+            (Kind::Port, "object_id"),
+            (Kind::Link, "object_id"),
+            (Kind::Link, "from"),
+            (Kind::Link, "to"),
+            (Kind::Port, "to"),
+            (Kind::Default, "from"),
+            (Kind::Default, "to"),
+        ] {
+            let mut row = json!(Record::new(-1, kind, Op::Change, 42));
+            row[field] = json!(0);
+            fs::write(root.join("events.jsonl"), format!("{row}\n{mark}")).unwrap();
+            for out in [None, Some(zip.as_path())] {
+                let err = run(root, out).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert!(
+                    err.to_string()
+                        .contains(&format!("{field} in events.jsonl at line 1"))
+                );
+            }
+            assert!(!zip.exists());
+        }
+        // A default addition has no graph ID or previous input.
+        let mut default = Record::new(-1, Kind::Default, Op::Add, 0);
+        default.from = Some(0);
+        fs::write(
+            root.join("events.jsonl"),
+            format!("{}\n{mark}", json!(default)),
+        )
+        .unwrap();
+        assert!(!files(root).unwrap()["timeline.csv"].contains("A1"));
     }
 
     #[test]
