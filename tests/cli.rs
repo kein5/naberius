@@ -492,6 +492,7 @@ fn malformed_mark_replies_leave_acceptance_unconfirmed() {
         let error = payload["error"].as_str().unwrap();
         assert!(error.contains("Invalid mark reply") && error.contains("Saved mark"));
         assert!(error.contains("before retrying"));
+        assert!(error.contains("separate mark with a new timestamp"));
         assert!(payload.get("result").is_none());
         assert!(!payload.to_string().contains("PRIVATE"));
         assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);

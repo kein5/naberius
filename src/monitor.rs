@@ -382,7 +382,7 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     const LIMIT: u64 = 1024;
     let unconfirmed = |reason: &str| {
         failed(format!(
-            "{reason}. The mark may have been accepted. Check for 'Saved mark' in naberius diagnose before retrying."
+            "{reason}. The mark may have been accepted. Check for 'Saved mark' in naberius diagnose before retrying. An accepted retry creates a separate mark with a new timestamp."
         ))
     };
     let mut bytes = Vec::new();
@@ -1373,6 +1373,7 @@ mod tests {
         assert_eq!(code, 1);
         assert!(message.contains("Timed out"), "{message}");
         assert!(message.contains("Saved mark"));
+        assert!(message.contains("separate mark with a new timestamp"));
 
         writer.write_all(br#"{"mark_id":1"#).unwrap();
         writer.shutdown(std::net::Shutdown::Write).unwrap();
@@ -1380,6 +1381,7 @@ mod tests {
         assert_eq!(code, 1);
         assert!(message.contains("Invalid mark reply"));
         assert!(message.contains("Saved mark"));
+        assert!(message.contains("separate mark with a new timestamp"));
     }
 
     #[test]
