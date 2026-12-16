@@ -199,7 +199,7 @@ impl Graph {
             })
             .map(|o| {
                 let serial = |id: Option<u64>| self.node(id?).map(|o| o.serial);
-                json!({"from":serial(o.output),"to":serial(o.input)})
+                json!({"from":serial(o.output),"to":serial(o.input),"state":o.row.state})
             })
             .collect();
         let hint = match (target, nodes.as_slice()) {
@@ -246,7 +246,7 @@ impl Graph {
         };
         let nodes = nodes
             .into_iter()
-            .map(|(_, o)| json!({"serial":o.serial,"app":o.app,"node":o.name}))
+            .map(|(_, o)| json!({"serial":o.serial,"app":o.app,"node":o.name,"state":o.row.state}))
             .collect();
         let mut result = json!({"connected":true,
             "default_input":self.default_input.as_ref().map(|(_, name)| name),"statistics":null,"statistics_reason":"unsupported",
@@ -561,7 +561,7 @@ mod tests {
         ]);
         assert_eq!(
             graph.doctor(Some("serial:103"))["links"],
-            json!([{"from":null,"to":103}])
+            json!([{"from":null,"to":103,"state":null}])
         );
         let changes = graph.changes(3, 1, false);
         let changed = changes
@@ -918,6 +918,30 @@ mod tests {
     }
 
     #[test]
+    fn doctor_shows_normalized_node_and_link_states_only() {
+        let mut graph = Graph::default();
+        let mut target = node(2);
+        let mut input = link(3, 1, 2);
+        for (raw_node, raw_link, expected_node, expected_link) in [
+            ("running", "paused", json!("active"), json!("idle")),
+            ("suspended", "active", json!("suspended"), json!("active")),
+            ("idle", "error", json!("idle"), json!("error")),
+            ("PRIVATE-node", "PRIVATE-link", Value::Null, Value::Null),
+        ] {
+            target["info"]["state"] = json!(raw_node);
+            input["info"]["state"] = json!(raw_link);
+            graph.update(vec![node(1), target.clone(), input.clone()]);
+            let selected = graph.doctor(Some("serial:102"));
+            assert_eq!(selected["nodes"][0].get("state"), Some(&expected_node));
+            assert_eq!(selected["links"][0].get("state"), Some(&expected_link));
+            let all = graph.doctor(None);
+            assert_eq!(all["nodes"][1], selected["nodes"][0]);
+            assert_eq!(all["links"], selected["links"]);
+            assert!(!all.to_string().contains("PRIVATE"));
+        }
+    }
+
+    #[test]
     fn doctor_filters_links_by_input_across_multiple_matches() {
         let mut graph = Graph::default();
         let node = |id, app| {
@@ -944,7 +968,7 @@ mod tests {
         assert_eq!(
             graph.doctor(Some("app"))["links"],
             json!([
-                {"from":97,"to":91}, {"from":97,"to":99}
+                {"from":97,"to":91,"state":null}, {"from":97,"to":99,"state":null}
             ])
         );
         assert_eq!(graph.doctor(Some("missing"))["links"], json!([]));
