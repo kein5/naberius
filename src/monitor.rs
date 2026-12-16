@@ -297,7 +297,9 @@ fn connect_session(
         })));
     }
     selected.ok_or_else(|| match ids.first() {
-        Some(id) => precondition(format!("Session {id} is busy. Try marking again shortly.")),
+        Some(id) => precondition(format!(
+            "Session {id} is busy. No mark was sent. Try again shortly. A later mark will have a new timestamp."
+        )),
         None => missing_session(session),
     })
 }
@@ -1323,13 +1325,17 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(code, 4);
-        assert!(message.contains("busy"), "{message}");
+        assert!(message.contains("Session 1 is busy"), "{message}");
+        assert!(message.contains("No mark was sent"), "{message}");
+        assert!(message.contains("new timestamp"), "{message}");
 
         let _other = UnixListener::bind(dir.path().join("2.sock")).unwrap();
         let mut details = crate::inspector::Details::default();
-        let (_, message) = connect_session(dir.path(), None, &mut details).unwrap_err();
+        let (_, options) = connect_session(dir.path(), None, &mut details).unwrap_err();
         assert_eq!(details.available_session_ids, Some(vec![1, 2]));
-        assert!(message.contains("available IDs: 1, 2"), "{message}");
+        assert!(options.contains("available IDs: 1, 2"), "{options}");
+        let explicit = connect_session(dir.path(), Some(1), &mut Default::default()).unwrap_err();
+        assert_eq!(explicit, (code, message));
         assert!(connect_session(dir.path(), Some(2), &mut Default::default()).is_ok());
     }
 
