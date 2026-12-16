@@ -116,6 +116,7 @@ kill -KILL "$pid"
 status=0
 wait "$pid" 2>/dev/null || status=$?
 test "$status" = 137
+stale=$pid
 snapshot=$("$bin" doctor --json)
 [[ $snapshot == *'"refused_session_ids":['"$pid"']'* ]]
 status=0
@@ -130,6 +131,12 @@ check_audio_state
 pid=$!
 for i in {1..100};do test -d "$out/empty" && break; sleep .05;done
 test -d "$out/empty"
+status=0
+reply=$("$bin" mark --event dropout --session "$stale" --json 2>"$out/stale") || status=$?
+test "$status" = 4
+[[ $reply == *"Session $stale refused the connection"*"No mark was sent"* ]]
+[[ $reply != *'"result":'* ]]
+test -S "$XDG_RUNTIME_DIR/naberius/$stale.sock"
 kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
