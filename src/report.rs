@@ -193,7 +193,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut default_updates = 0;
     let mut path_error = false;
     let mut removal = None;
-    let mut interval_ns = None;
+    let mut link_times = None;
     let mut mark_ids = BTreeSet::new();
     let mut gaps = 0u64;
     // At most 65,536 rows can contribute a u64 count each.
@@ -365,7 +365,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     && r.to == previous.to
                     && r.t_ns > previous.t_ns
                 {
-                    interval_ns = r.t_ns.checked_sub(previous.t_ns);
+                    link_times = Some((previous.t_ns, r.t_ns));
                 }
             }
             _ => (),
@@ -432,16 +432,18 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
         ));
     }
-    let interval = match (removed, added, gaps, interval_ns) {
+    let interval = match (removed, added, gaps, link_times) {
         (_, _, 1.., _) => {
             let total = lost_events.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
             format!(
                 "\n\nThe total number of lost events is {total}. Gaps prevent a reliable link interval estimate."
             )
         }
-        (1, 1, 0, Some(ns)) => format!(
-            "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms. This measures notification timing only.",
-            ns as f64 / 1e6
+        (1, 1, 0, Some((start, end))) => format!(
+            "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
+            (end - start) as f64 / 1e6,
+            start as f64 / 1e6,
+            end as f64 / 1e6
         ),
         _ => String::new(),
     };
@@ -788,6 +790,9 @@ mod tests {
         assert!(complete.contains("1 link removal, 1 addition, 0 gaps."));
         assert!(report(&[gap, mark]).contains("0 link removals, 0 additions, 1 gap."));
         assert!(complete.contains("800.000001 ms"));
+        assert!(complete.contains("from -800.000000 ms to 0.000001 ms"));
+        let before = report(&[remove, Record { t_ns: -1, ..add }, mark]);
+        assert!(before.contains("from -800.000000 ms to -0.000001 ms"));
         assert!(!complete.contains("lost events"));
         let other_source = Record {
             from: Some(6),
