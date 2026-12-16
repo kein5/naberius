@@ -8,6 +8,7 @@ pub struct Graph {
     objects: BTreeMap<u64, Object>,
     generations: BTreeMap<u64, u64>,
     next: u64,
+    default_metadata: BTreeSet<u64>,
     default_input: Option<(u64, String)>,
     visible_default_name: Option<String>,
     visible: BTreeMap<u64, Record>,
@@ -21,7 +22,12 @@ struct Object {
     output: Option<u64>,
 }
 impl Graph {
-    fn clear_default_owner(&mut self, id: u64) {
+    fn forget_default_metadata(&mut self, id: u64) {
+        self.default_metadata.remove(&id);
+        self.clear_default_input(id);
+    }
+
+    fn clear_default_input(&mut self, id: u64) {
         if self
             .default_input
             .as_ref()
@@ -41,7 +47,7 @@ impl Graph {
             };
             if item.get("info") == Some(&Value::Null) {
                 self.objects.remove(&id);
-                self.clear_default_owner(id);
+                self.forget_default_metadata(id);
                 continue;
             }
             let Some(interface) = item["type"]
@@ -59,14 +65,17 @@ impl Graph {
                     has_registry_state = true;
                     // Registry IDs can change interfaces without an intervening removal.
                     self.objects.remove(&id);
-                    // An omitted name in a delta does not establish a change of owner.
-                    match item["props"]["metadata.name"].as_str() {
-                        Some("default") => (),
-                        Some("") | None => continue,
-                        Some(_) => {
-                            self.clear_default_owner(id);
+                    // Property deltas can omit the name, even after a key was removed.
+                    match item["props"].get("metadata.name") {
+                        None if self.default_metadata.contains(&id) => (),
+                        Some(name) if name == "default" => {
+                            self.default_metadata.insert(id);
+                        }
+                        Some(Value::String(name)) if !name.is_empty() => {
+                            self.forget_default_metadata(id);
                             continue;
                         }
+                        _ => continue,
                     }
                     // Monitor batches contain deltas. An empty array doesn't identify the deleted key.
                     if let Some(values) = item["metadata"].as_array()
@@ -78,7 +87,7 @@ impl Graph {
                             self.default_input = Some((id, name.to_owned()));
                         } else {
                             // A previous owner can still send a late key removal.
-                            self.clear_default_owner(id);
+                            self.clear_default_input(id);
                         }
                     }
                     continue;
@@ -87,7 +96,7 @@ impl Graph {
                     has_registry_state = true;
                     // The new interface is not tracked, but it owns this ID now.
                     self.objects.remove(&id);
-                    self.clear_default_owner(id);
+                    self.forget_default_metadata(id);
                     continue;
                 }
             };
@@ -97,7 +106,7 @@ impl Graph {
                 continue;
             };
             has_registry_state = true;
-            self.clear_default_owner(id);
+            self.forget_default_metadata(id);
             let mut row = if let Some(old) = self
                 .objects
                 .get(&id)
@@ -611,6 +620,46 @@ mod tests {
         )]);
         assert!(graph.doctor(None)["default_input"].is_null());
         assert_eq!(graph.changes(8, 7, false)[0].op, Op::Remove);
+    }
+
+    #[test]
+    fn unnamed_source_deltas_require_a_known_default_metadata_object() {
+        let mut graph = Graph::default();
+        let delta = |id, value: Value| {
+            json!({
+                "id":id,"type":"PipeWire:Interface:Metadata",
+                "metadata":[{"subject":0,"key":"default.audio.source","value":value}]
+            })
+        };
+        let mut initial = delta(31, json!({"name":"first"}));
+        initial["props"] = json!({"metadata.name":"default"});
+        graph.update(vec![initial.clone()]);
+        graph.changes(8, 0, true);
+
+        graph.update(vec![
+            delta(31, json!({"name":"second"})),
+            delta(32, json!({"name":"other"})),
+        ]);
+        assert_eq!(graph.doctor(None)["default_input"], "second");
+        assert_eq!(graph.changes(8, 1, false)[0].op, Op::Change);
+        graph.update(vec![delta(31, Value::Null)]);
+        assert_eq!(graph.changes(8, 2, false)[0].op, Op::Remove);
+        graph.update(vec![delta(31, json!({"name":"third"}))]);
+        assert_eq!(graph.changes(8, 3, false)[0].op, Op::Add);
+
+        for replacement in [
+            json!({"id":31,"info":null}),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"}}),
+            json!({"id":31,"type":"PipeWire:Interface:Client"}),
+            node(31),
+        ] {
+            graph.update(vec![
+                initial.clone(),
+                replacement,
+                delta(31, json!({"name":"stale"})),
+            ]);
+            assert!(graph.doctor(None)["default_input"].is_null());
+        }
     }
 
     #[test]
