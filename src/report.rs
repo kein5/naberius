@@ -192,7 +192,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut added = 0;
     let mut default_updates = 0;
     let mut nearest_default_ns: Option<i64> = None;
-    let mut path_error = false;
+    let mut first_path_error = None;
     let mut removal = None;
     let mut link_times = None;
     let mut mark_ids = BTreeSet::new();
@@ -384,10 +384,6 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             _ => (),
         }
-        // A removal carries the last known state of the departing object.
-        path_error |= matches!(r.kind, Kind::Node | Kind::Link)
-            && matches!(r.op, Op::Snapshot | Op::Add | Op::Change)
-            && r.state == Some(State::Error);
         let role = match (r.kind, m.target_object_id) {
             (Kind::Node, Some(id)) if r.object_id == id => "target",
             (Kind::Node, Some(_)) => "upstream",
@@ -424,6 +420,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             csv_number("", r.memory_bytes)
         )
         .expect("writing to a String cannot fail");
+        // A removal carries the last known state of the departing object.
+        if first_path_error.is_none()
+            && matches!(r.kind, Kind::Node | Kind::Link)
+            && matches!(r.op, Op::Snapshot | Op::Add | Op::Change)
+            && r.state == Some(State::Error)
+        {
+            first_path_error = Some((aliases[&(r.epoch, r.object_id)], r.t_ns));
+        }
     }
     if !rows.fill_buf()?.is_empty() {
         return Err(io::Error::new(
@@ -504,10 +508,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         String::new()
     };
-    let error_note = if path_error {
-        "\n\nA node or link on the monitored path reported an error state."
+    let error_note = if let Some((alias, time)) = first_path_error {
+        format!(
+            "\n\nA node or link on the monitored path reported an error state. The first such observation in timeline.csv was for A{alias} at {:.6} ms.",
+            time as f64 / 1e6
+        )
     } else {
-        ""
+        String::new()
     };
     let (cause, next) = if gaps > 0 {
         (
@@ -522,7 +529,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         (
             "No link removal was recorded in this window. The cause remains unknown.",
-            if path_error {
+            if first_path_error.is_some() {
                 "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
             } else if default_updates > 0 {
                 "Check whether the app follows the default input or uses a specific device. Compare the default and link rows near the mark in timeline.csv."
@@ -906,7 +913,36 @@ mod tests {
             let report = &files(root).unwrap()["report.md"];
             assert_eq!(report.contains("reported an error state"), expected);
             assert_eq!(report.contains("Check the error rows"), expected);
+            assert_eq!(report.contains("A1 at -0.000001 ms"), expected);
         }
+    }
+
+    #[test]
+    fn first_path_error_uses_the_existing_timeline_alias() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-3,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut link = Record::new(-3, Kind::Link, Op::Add, 42);
+        link.from = Some(987654);
+        let mut node = Record::new(-2, Kind::Node, Op::Change, 987654);
+        node.state = Some(State::Error);
+        let later = Record {
+            t_ns: -1,
+            state: Some(State::Error),
+            op: Op::Change,
+            ..link
+        };
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let rows = [link, node, later, mark]
+            .map(|r| json!(r).to_string())
+            .join("\n");
+        fs::write(root.join("events.jsonl"), rows).unwrap();
+        let shared = files(root).unwrap();
+        assert!(shared["timeline.csv"].contains("-0.000002,node,A2,"));
+        assert!(shared["report.md"].contains("A2 at -0.000002 ms"));
+        assert!(!shared["report.md"].contains("987654"));
     }
 
     #[test]
