@@ -560,10 +560,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         ));
     }
     let Some(mark_position) = mark_position else {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "No mark in events.jsonl matches mark_id in manifest.json. Check that both files came from the same saved mark.",
-        ));
+        let message = if last.is_none() {
+            "events.jsonl is empty. Check that the capture was fully saved or copied."
+        } else if mark_ids.is_empty() {
+            "events.jsonl contains no mark rows. Check that the capture was fully saved or copied."
+        } else {
+            "No mark in events.jsonl matches mark_id in manifest.json. Check that both files came from the same saved mark."
+        };
+        return Err(io::Error::new(io::ErrorKind::InvalidData, message));
     };
     if gaps != m.gaps {
         return Err(io::Error::new(
@@ -1982,6 +1986,35 @@ mod tests {
                 }
             }
             assert_eq!(zip.exists(), reason.is_none());
+        }
+    }
+
+    #[test]
+    fn distinguish_empty_event_files_from_captures_without_marks() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let node = Record::new(0, Kind::Node, Op::Snapshot, 993811);
+        for (rows, reason) in [
+            (String::new(), "events.jsonl is empty"),
+            (
+                json!(node).to_string(),
+                "events.jsonl contains no mark rows",
+            ),
+        ] {
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            for out in [None, Some(zip.as_path())] {
+                let err = run(root, out).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                let message = err.to_string();
+                assert!(message.contains(reason), "{message}");
+                assert!(message.contains("fully saved or copied"));
+                assert!(!message.contains("993811"));
+                assert!(!zip.exists());
+            }
         }
     }
 
