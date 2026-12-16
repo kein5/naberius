@@ -177,3 +177,29 @@ test -z "$(ls -A "$out/first")"
 test -f "$out/second/1/manifest.json"
 test ! -e "$out/second/2"
 check_audio_state
+
+# A default change must not look like a change to the app's existing link.
+"$bin" diagnose --target app --after 1s --out "$out/default" &
+pid=$!
+for i in {1..100}; do test -d "$out/default" && break; sleep .05; done
+test -d "$out/default"
+"$bin" mark --event dropout --session "$pid"
+pw-metadata 0 default.audio.source '{"name":"second"}' Spa:String:JSON
+for i in {1..100}; do test -d "$out/default/1" && break; sleep .05; done
+test -d "$out/default/1"
+kill -INT "$pid"
+status=0
+wait "$pid" || status=$?
+test "$status" = 130
+pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
+check_audio_state
+"$bin" report "$out/default/1" --redact --out "$out/default.zip"
+unzip -p "$out/default.zip" timeline.csv | awk -F, '
+  $2=="default" && $6=="snapshot" { original=$5 }
+  $2=="link" && $6=="snapshot" { connected=$4 }
+  $2=="link" && ($6=="add" || $6=="remove") { rewired=1 }
+  $2=="default" && $6=="change" && $1>0 { changes++; previous=$4; current=$5 }
+  END {
+    exit !(original!="" && connected!="" && original!=connected && !rewired &&
+           changes==1 && previous==original && current==connected)
+  }'
