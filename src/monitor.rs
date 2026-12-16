@@ -32,12 +32,14 @@ fn precondition(e: impl std::fmt::Display) -> (u8, String) {
 }
 
 fn pw_dump_error(err: io::Error) -> (u8, String) {
-    if err.kind() == io::ErrorKind::NotFound {
-        failed(
+    match err.kind() {
+        io::ErrorKind::NotFound => failed(
             "Could not start pw-dump. Install the PipeWire command-line tools and check your PATH.",
-        )
-    } else {
-        failed(format!("pw-dump: {err}"))
+        ),
+        io::ErrorKind::PermissionDenied => failed(
+            "Permission denied starting pw-dump. Check which pw-dump your PATH selects and whether you have execute permission.",
+        ),
+        _ => failed(format!("pw-dump: {err}")),
     }
 }
 
