@@ -124,6 +124,10 @@ In `manifest.json`, `gaps` counts the `gap` rows in `timeline.csv`. On each of t
 - `op` gives the reason. `overflow` means the recorder or the notification queue ran out of room. `lost` means Inspector lost the target or the PipeWire subscription.
 - `lost` gives the number of missing events when known. A blank means the count is unknown. For example, if two gap rows show `3` and a blank, `report.md` says at least three events were lost.
 
+An `overflow` row can have a blank `lost` count even if monitoring continued. If Inspector started dropping events before the requested window, it can't tell how many fell inside that window.
+
+If `report.md` suggests a shorter window, adjust the affected side on your next `naberius diagnose` run. For example, with the defaults, try `--before 15s` for overflow before the mark or `--after 5s` for overflow after it. Shorter windows reduce the number of events stored per mark. They won't prevent the notification queue from filling up.
+
 The time on a gap row cannot tell you how long observations were missing or whether audio cut out. If you need to measure the time between link changes, repeat the capture and check that `gaps` is zero.
 
 If Inspector loses the PipeWire subscription or the target, or if the notification queue overflows, monitoring stops. Start a new session to resume.
