@@ -9,7 +9,7 @@ use std::{
     env, fs,
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
     os::unix::{
-        fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt},
         net::{SocketAddr, UnixListener, UnixStream},
         process::CommandExt,
     },
@@ -507,8 +507,11 @@ fn save(
                 "could not create a temporary directory ({kind}). Check that the --out directory still exists and is writable."
             ))
         })?;
+    // Keep local captures private even if a file leaves its staging directory.
+    let mut capture = fs::File::options();
+    capture.write(true).create_new(true).mode(0o600);
     let mut gaps = 0;
-    let mut writer = BufWriter::new(fs::File::create_new(temp.path().join("events.jsonl"))?);
+    let mut writer = BufWriter::new(capture.open(temp.path().join("events.jsonl"))?);
     for event in w.events {
         gaps += u64::from(event.kind == Kind::Gap);
         serde_json::to_writer(&mut writer, &event)?;
@@ -526,10 +529,9 @@ fn save(
         gaps,
         stop,
     };
-    fs::write(
-        temp.path().join("manifest.json"),
-        serde_json::to_vec(&manifest)?,
-    )?;
+    capture
+        .open(temp.path().join("manifest.json"))?
+        .write_all(&serde_json::to_vec(&manifest)?)?;
     rustix::fs::renameat_with(
         rustix::fs::CWD,
         temp.path(),
