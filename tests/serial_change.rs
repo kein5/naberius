@@ -202,6 +202,8 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         assert_eq!(third["stop"], "interrupted");
     }
     assert_mode("cuts/1", 0o700);
+    assert_mode("cuts/1/events.jsonl", 0o600);
+    assert_mode("cuts/1/manifest.json", 0o600);
     let manifest: Value =
         serde_json::from_slice(&fs::read(dir.join("cuts/1/manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["stats_available"], false);
