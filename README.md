@@ -63,7 +63,9 @@ To save up to 15 seconds of history ending at each mark, add `--before 15s --aft
 target/debug/naberius mark --event dropout
 ```
 
-If several sessions are running, append `--session ID` using the number printed by `diagnose` in the first terminal. If you omit the ID when several sessions are running, `mark --json` returns their IDs in `available_session_ids` and exits with status `4` without sending a mark. Keep the `target/debug/` prefix when running from the repository root.
+If several sessions are running, append `--session ID` using the number printed by `diagnose` in the first terminal.
+
+If you omit `--session`, `target/debug/naberius mark --event dropout --json` sends a mark when exactly one session is running. With multiple sessions, it lists their IDs in `available_session_ids` and exits with status `4` without sending a mark.
 
 If the audio cuts out again, run the same mark command for each dropout. Even when recording windows overlap, each accepted mark gets its own directory (`./cuts/1`, `./cuts/2`, and so on). Wait for `Saved mark` for each one before stopping the monitor.
 
