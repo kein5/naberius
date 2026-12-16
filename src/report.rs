@@ -1116,6 +1116,14 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
             ));
         }
     }
+    // A missing directory also returns NotFound. Path::file_name alone
+    // normalizes away trailing separators and "." components.
+    if out.file_name().is_none() || out.components().as_path().as_os_str() != out.as_os_str() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The output path must end with a ZIP file name (e.g. --out diagnostic.zip).",
+        ));
+    }
     let parent = out.parent().unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| {
         // The tempfile diagnostic includes the full local staging path.
