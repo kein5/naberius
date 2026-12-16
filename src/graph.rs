@@ -273,10 +273,17 @@ impl Graph {
             }
         }
         let local = |id: Option<u64>| self.identity(id?);
+        let default_name = self.default_input.as_ref().map(|(_, name)| name.as_str());
+        let mut default_id = None;
+        let mut ambiguous = false;
         let mut current = BTreeMap::new();
         for (&id, o) in &self.objects {
             let mut r = o.row;
             if r.kind == Kind::Node {
+                // Resolve across all nodes before filtering to the target's upstream path.
+                if !ambiguous && !o.name.is_empty() && default_name == Some(o.name.as_str()) {
+                    ambiguous = default_id.replace(r.object_id).is_some();
+                }
                 if !nodes.contains(&id) {
                     continue;
                 }
@@ -290,19 +297,14 @@ impl Graph {
             current.insert(r.object_id, r);
         }
         // Different defaults can both resolve to None. Keep names out of Record.
-        let default_name = self.default_input.as_ref().map(|(_, name)| name.as_str());
         let default_changed = self.visible_default_name.as_deref() != default_name;
         if default_changed {
             self.visible_default_name = default_name.map(str::to_owned);
         }
-        if let Some(name) = default_name {
+        if default_name.is_some() {
             let mut r = Record::new(0, Kind::Default, Op::Add, 0);
-            let mut candidates = self
-                .objects
-                .values()
-                .filter(|o| o.row.kind == Kind::Node && !name.is_empty() && o.name == name);
-            if let (Some(node), None) = (candidates.next(), candidates.next()) {
-                r.to = Some(node.row.object_id);
+            if !ambiguous {
+                r.to = default_id;
             }
             current.insert(0, r);
         }
@@ -721,6 +723,8 @@ mod tests {
                 "info":{"props":{"object.serial":20,"node.name":"mic"}}}),
             json!({"id":3,"type":"PipeWire:Interface:Node",
                 "info":{"props":{"object.serial":30,"node.name":"mic"}}}),
+            json!({"id":4,"type":"PipeWire:Interface:Node",
+                "info":{"props":{"object.serial":40,"node.name":"mic"}}}),
             json!({"id":31,"type":"PipeWire:Interface:Metadata",
                 "props":{"metadata.name":"default"},
                 "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]}),
@@ -729,18 +733,20 @@ mod tests {
         let input = initial.iter().find(|r| r.kind == Kind::Default).unwrap();
         assert_eq!(input.to, None);
 
+        graph.update(vec![json!({"id":4,"info":null})]);
+        assert!(graph.changes(2, 1, false).is_empty());
         graph.update(vec![json!({"id":3,"info":null})]);
-        let changes = graph.changes(2, 1, false);
+        let changes = graph.changes(2, 2, false);
         assert_eq!(changes.len(), 1);
         assert_eq!((changes[0].from, changes[0].to), (None, graph.identity(2)));
 
         graph.update(vec![json!({"id":31,"info":null})]);
-        let removed = graph.changes(2, 2, false);
+        let removed = graph.changes(2, 3, false);
         assert_eq!(removed.len(), 1);
         let row = removed[0];
         assert_eq!((row.kind, row.op), (Kind::Default, Op::Remove));
         assert_eq!((row.from, row.to), (graph.identity(2), None));
-        assert!(graph.changes(2, 3, false).is_empty());
+        assert!(graph.changes(2, 4, false).is_empty());
     }
 
     #[test]
