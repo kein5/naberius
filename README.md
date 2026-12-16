@@ -122,7 +122,9 @@ If the window contains no load samples, CPU and memory usage are unknown. If the
 
 When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Each reported reading includes its line number in `timeline.csv`, so you can distinguish samples with the same timestamp. The report tells you if the peak CPU reading spans the mark. If the peak does not span the mark, the report also gives the average and time range of the first CPU reading that spans it, if any. For each of these readings, the report notes if the measurement began before the saved window. A high reading alone cannot explain a dropout.
 
-If a window has multiple link additions or multiple removals and no gaps, `report.md` points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. Use the line number in `report.md` to check the endpoints in `timeline.csv`, even if the same link alias appears several times.
+In a window without gaps, `report.md` gives the `timeline.csv` line number for a single link addition or removal. If there is one of each, it lists both lines. When the timestamps match, the row order alone cannot tell you which event happened first.
+
+If the window has no gaps and contains multiple link additions or multiple removals, the report points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. Use the line number to check the endpoints even if the same link alias appears several times.
 
 To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order.
 
