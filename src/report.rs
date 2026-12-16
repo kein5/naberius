@@ -578,10 +578,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Link, Op::Remove | Op::Add) => {
                 if r.op == Op::Remove {
                     removed += 1;
-                    removal = Some(r);
+                    removal = Some((r, index + 2));
                 } else {
                     added += 1;
-                    addition = Some(r);
+                    addition = Some((r, index + 2));
                 }
                 // Keep the first row in timeline order when distances tie.
                 if nearest_link
@@ -682,9 +682,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
         ));
     }
+    let (removal, removed_line) = removal.unzip();
+    let (addition, added_line) = addition.unzip();
     let separate_epochs = matches!((removed, added, removal, addition),
         (1, 1, Some(old), Some(new)) if old.epoch != new.epoch);
-    let link_note = match (removed, added, nearest_gap, removal, addition) {
+    let mut link_note = match (removed, added, nearest_gap, removal, addition) {
         (_, _, Some((gap, line)), _, _) => {
             let row_note = if gaps > 1 {
                 let count = gap
@@ -711,6 +713,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             )
         }
         (1, 0, None, Some(link), _) | (0, 1, None, _, Some(link)) => {
+            let (_, line) = nearest_link.expect("counted link notifications");
             let action = if link.op == Op::Add {
                 "addition"
             } else {
@@ -723,7 +726,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             if let Some(to) = link.to {
                 write!(note, " to A{}", aliases[&(link.epoch, to)]).unwrap();
             }
-            write!(note, " at {} ms.", milliseconds(link.t_ns)).unwrap();
+            write!(
+                note,
+                " at {} ms on line {line} of timeline.csv.",
+                milliseconds(link.t_ns)
+            )
+            .unwrap();
             note
         }
         (1, 1, None, Some(old), Some(new)) if separate_epochs => format!(
@@ -808,6 +816,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         }
         _ => String::new(),
     };
+    if let (1, 1, None, Some(removed_line), Some(added_line)) =
+        (removed, added, nearest_gap, removed_line, added_line)
+    {
+        write!(
+            link_note,
+            " In timeline.csv, the removal is on line {removed_line} and the addition is on line {added_line}."
+        )
+        .unwrap();
+    }
     let count = |n: u64, noun: &'static str| {
         let suffix = if n == 1 { "" } else { "s" };
         fmt::from_fn(move |f| write!(f, "{n} {noun}{suffix}"))
@@ -1829,22 +1846,36 @@ mod tests {
             drop(events);
             files(root).unwrap().remove("report.md").unwrap()
         };
+        let pair_lines = "In timeline.csv, the removal is on line";
+        let lines = |removed: usize, added: usize| {
+            format!(" {pair_lines} {removed} and the addition is on line {added}.")
+        };
         let single = report(&[remove, mark]);
         assert!(
-            single.contains("a link removal from A2 to A3 at -800.000000 ms."),
+            single.contains(
+                "a link removal from A2 to A3 at -800.000000 ms on line 2 of timeline.csv."
+            ),
             "{single}"
         );
         assert!(!single.contains("observed interval"));
+        assert!(!single.contains(pair_lines));
         let single = report(&[mark, add]);
         assert!(
-            single.contains("a link addition from A2 to A3 at 0.000001 ms."),
+            single.contains(
+                "a link addition from A2 to A3 at 0.000001 ms on line 3 of timeline.csv."
+            ),
             "{single}"
         );
         assert!(!single.contains("observed interval"));
+        assert!(!single.contains(pair_lines));
         let partial = report(&[mark, Record { from: None, ..add }]);
-        assert!(partial.contains("a link addition to A2 at 0.000001 ms."));
+        assert!(
+            partial.contains("a link addition to A2 at 0.000001 ms on line 3 of timeline.csv.")
+        );
         let partial = report(&[Record { to: None, ..remove }, mark]);
-        assert!(partial.contains("a link removal from A2 at -800.000000 ms."));
+        assert!(
+            partial.contains("a link removal from A2 at -800.000000 ms on line 2 of timeline.csv.")
+        );
         let unresolved = report(&[
             mark,
             Record {
@@ -1853,7 +1884,7 @@ mod tests {
                 ..add
             },
         ]);
-        assert!(unresolved.contains("a link addition at 0.000001 ms."));
+        assert!(unresolved.contains("a link addition at 0.000001 ms on line 3 of timeline.csv."));
         assert!(!report(&[remove, gap, mark]).contains("a link removal from"));
         let near = Record {
             t_ns: -1,
@@ -1868,6 +1899,8 @@ mod tests {
             "{repeated}"
         );
         assert!(!repeated.contains("observed interval"));
+        assert!(!repeated.contains(pair_lines));
+        assert!(!report(&[remove, gap, mark, add]).contains(pair_lines));
         let earlier_add = Record { t_ns: -2, ..add };
         let change = Record {
             t_ns: 0,
@@ -1896,8 +1929,11 @@ mod tests {
         assert!(complete.contains("For links from A2 to A3, the observed interval"));
         assert!(complete.contains("800.000001 ms"));
         assert!(complete.contains("from -800.000000 ms to 0.000001 ms"));
+        assert!(complete.contains("notification timing only"));
+        assert!(complete.contains(&lines(2, 4)), "{complete}");
         let before = report(&[remove, Record { t_ns: -1, ..add }, mark]);
         assert!(before.contains("from -800.000000 ms to -0.000001 ms"));
+        assert!(before.contains(&lines(2, 3)), "{before}");
         assert!(!complete.contains("lost events"));
         let other_source = Record {
             from: Some(6),
@@ -1932,7 +1968,13 @@ mod tests {
                 mark,
             ]);
             assert!(tied.contains("same timestamp (-0.000001 ms)"), "{tied}");
+            let expected = if first.op == Op::Remove {
+                lines(2, 3)
+            } else {
+                lines(3, 2)
+            };
             assert!(tied.contains("order or elapsed time"));
+            assert!(tied.contains(&expected), "{tied}");
             assert!(!tied.contains("observed interval"));
             assert!(!tied.contains("was then added"));
         }
@@ -1981,6 +2023,12 @@ mod tests {
             let body = report(&[first, mark, later]);
             assert!(body.contains(boundary), "{body}");
             assert!(body.contains("one continuous monitoring session"));
+            let expected = if first.op == Op::Remove {
+                lines(2, 4)
+            } else {
+                lines(4, 2)
+            };
+            assert!(body.contains(&expected), "{body}");
             assert!(!body.contains("874231"));
             assert!(!body.contains("observed interval"));
             assert!(!report(&[first, gap, mark, later]).contains(boundary));
@@ -1991,6 +2039,7 @@ mod tests {
             "The timeline records the link addition at -800.000000 ms before the removal at 0.000001 ms."
         ), "{reversed}");
         assert!(reversed.contains("no subsequent addition"));
+        assert!(reversed.contains(&lines(4, 2)), "{reversed}");
         assert!(!reversed.contains("observed interval"));
         assert!(!reversed.contains("was then added"));
         assert!(!reversed.contains("same timestamp"));
