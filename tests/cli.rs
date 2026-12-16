@@ -211,7 +211,7 @@ fn report_explains_unsupported_capture_versions_before_reading_events() {
 #[test]
 fn mark_distinguishes_invalid_runtime_paths_from_idle_sessions() {
     let root = tempfile::tempdir().unwrap();
-    let runtime = root.path().join("runtime");
+    let runtime = root.path().join("PRIVATE-runtime");
     let mark = || {
         Command::new(env!("CARGO_BIN_EXE_naberius"))
             .env("XDG_RUNTIME_DIR", &runtime)
@@ -227,12 +227,29 @@ fn mark_distinguishes_invalid_runtime_paths_from_idle_sessions() {
             .contains("XDG_RUNTIME_DIR")
     );
     std::fs::create_dir(&runtime).unwrap();
-    std::os::unix::fs::symlink(root.path(), runtime.join("naberius")).unwrap();
-    let unsafe_dir = mark();
-    assert_eq!(unsafe_dir.status.code(), Some(1));
-    assert!(
-        String::from_utf8(unsafe_dir.stderr)
-            .unwrap()
-            .contains("unsafe session directory")
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let session = runtime.join("naberius");
+    let check = |hint: &str| {
+        let output = mark();
+        assert_eq!(output.status.code(), Some(1));
+        let message = String::from_utf8(output.stderr).unwrap();
+        for part in [
+            "unsafe session directory",
+            "$XDG_RUNTIME_DIR/naberius",
+            hint,
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
+        assert!(!message.contains("PRIVATE"));
+    };
+    symlink(root.path(), &session).unwrap();
+    check("symbolic link");
+    std::fs::remove_file(&session).unwrap();
+    std::fs::create_dir(&session).unwrap();
+    std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o755)).unwrap();
+    check("0700");
+    assert_eq!(
+        session.metadata().unwrap().permissions().mode() & 0o777,
+        0o755
     );
 }
