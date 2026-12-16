@@ -8,7 +8,7 @@ pub struct Graph {
     objects: BTreeMap<u64, Object>,
     generations: BTreeMap<u64, u64>,
     next: u64,
-    default_metadata: BTreeSet<u64>,
+    default_metadata: BTreeMap<u64, Option<u64>>,
     default_input: Option<(u64, String)>,
     visible_default_name: Option<String>,
     visible: BTreeMap<u64, Record>,
@@ -65,18 +65,25 @@ impl Graph {
                     has_registry_state = true;
                     // Registry IDs can change interfaces without an intervening removal.
                     self.objects.remove(&id);
+                    let serial = item["props"]["object.serial"].as_u64();
+                    // A replacement can reuse the ID without a removal notification.
+                    if let (Some(Some(old)), Some(new)) = (self.default_metadata.get(&id), serial)
+                        && *old != new
+                    {
+                        self.forget_default_metadata(id);
+                    }
                     // Property deltas can omit the name, even after a key was removed.
                     match item["props"].get("metadata.name") {
-                        None if self.default_metadata.contains(&id) => (),
-                        Some(name) if name == "default" => {
-                            self.default_metadata.insert(id);
-                        }
+                        None if self.default_metadata.contains_key(&id) => (),
+                        Some(name) if name == "default" => (),
                         Some(_) => {
                             self.forget_default_metadata(id);
                             continue;
                         }
                         None => continue,
                     }
+                    let known = self.default_metadata.entry(id).or_default();
+                    *known = serial.or(*known);
                     // Monitor batches contain deltas. An empty array doesn't identify the deleted key.
                     if let Some(values) = item["metadata"].as_array()
                         && let Some(source) = values
@@ -636,6 +643,46 @@ mod tests {
                 .iter()
                 .any(|r| r.kind == Kind::Port && r.op == Op::Add)
         );
+    }
+
+    #[test]
+    fn reused_metadata_id_does_not_inherit_the_previous_default_input() {
+        let mut graph = Graph::default();
+        let metadata = |props: Value, values: Value| json!({"id":31,"type":"PipeWire:Interface:Metadata","props":props,"metadata":values});
+        let source = json!([{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]);
+        let mut mic = node(8);
+        mic["info"]["props"]["node.name"] = json!("mic");
+        graph.update(vec![
+            mic,
+            metadata(
+                json!({"metadata.name":"default","object.serial":41}),
+                source.clone(),
+            ),
+        ]);
+        graph.changes(8, 0, true);
+
+        // Partial updates must retain both the current input and the last known serial.
+        graph.update(vec![metadata(
+            json!({"metadata.name":"default"}),
+            json!([]),
+        )]);
+        assert!(graph.changes(8, 1, false).is_empty());
+        graph.update(vec![metadata(
+            json!({"metadata.name":"default","object.serial":42}),
+            json!([]),
+        )]);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        let removed = graph.changes(8, 2, false);
+        assert_eq!(removed.len(), 1);
+        assert_eq!(
+            (removed[0].kind, removed[0].op, removed[0].from),
+            (Kind::Default, Op::Remove, graph.identity(8))
+        );
+
+        graph.update(vec![metadata(json!({}), source.clone())]);
+        assert_eq!(graph.doctor(None)["default_input"], "mic");
+        graph.update(vec![metadata(json!({"object.serial":43}), source)]);
+        assert!(graph.doctor(None)["default_input"].is_null());
     }
 
     #[test]
