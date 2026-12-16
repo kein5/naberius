@@ -69,6 +69,33 @@ fn capture_error(name: &str, offset: usize, err: serde_json::Error) -> io::Error
     )
 }
 
+// Derived struct deserializers also accept positional arrays. Capture files
+// require named fields, so stream only JSON objects into the typed decoder.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        struct Fields<T>(std::marker::PhantomData<T>);
+
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for Fields<T> {
+            type Value = Object<T>;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                map: M,
+            ) -> Result<Self::Value, M::Error> {
+                T::deserialize(serde::de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+
+        decoder.deserialize_map(Fields(std::marker::PhantomData))
+    }
+}
+
 fn read_manifest(file: fs::File) -> io::Result<Manifest> {
     let mut input = BufReader::new(file);
     let unsupported = || {
@@ -78,7 +105,7 @@ fn read_manifest(file: fs::File) -> io::Result<Manifest> {
         )
     };
     let m: Manifest = match serde_json::from_reader(&mut input) {
-        Ok(manifest) => manifest,
+        Ok(Object(manifest)) => manifest,
         Err(err) => {
             // A newer schema can also change or omit fields required by version 1.
             #[derive(Deserialize)]
@@ -87,7 +114,7 @@ fn read_manifest(file: fs::File) -> io::Result<Manifest> {
             }
             if err.is_data() {
                 input.rewind()?;
-                if let Ok(header) = serde_json::from_reader::<_, Header>(input)
+                if let Ok(Object(header)) = serde_json::from_reader::<_, Object<Header>>(input)
                     && header.schema_version != 1
                 {
                     return Err(unsupported());
@@ -255,7 +282,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 ),
             )
         })?;
-        let mut r: Record =
+        let Object(mut r): Object<Record> =
             serde_json::from_str(line).map_err(|err| capture_error("events.jsonl", index, err))?;
         // Legacy overflow rows may still carry fields from the displaced event.
         if r.kind != Kind::Gap {
@@ -716,6 +743,44 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn capture_inputs_require_named_fields_even_when_array_positions_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        let header_array = json!([
+            1,
+            1,
+            null,
+            [-1000000000, 0],
+            [0, 0],
+            false,
+            null,
+            0,
+            "complete"
+        ]);
+        let mark = json!(Record::new(0, Kind::Mark, Op::Dropout, 1));
+        let row_array = json!([
+            1, 0, "mark", "control", 1, 1, 1, "dropout", null, null, null, null, null, null, null,
+            null
+        ]);
+        for (header, row, location) in [
+            (header_array, mark, "manifest.json"),
+            (manifest, row_array, "events.jsonl at line 1"),
+        ] {
+            fs::write(root.join("manifest.json"), header.to_string()).unwrap();
+            fs::write(root.join("events.jsonl"), row.to_string()).unwrap();
+            for dest in [None, Some(zip.as_path())] {
+                let err = run(root, dest).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert!(err.to_string().contains(location), "{err}");
+                assert!(!zip.exists());
+            }
+        }
+    }
+
     #[test]
     fn incomplete_json_identifies_the_file_and_line_without_echoing_input() {
         let dir = tempfile::tempdir().unwrap();
