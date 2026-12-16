@@ -56,7 +56,7 @@ fn has_registry_state(items: &[Value]) -> bool {
 }
 
 pub fn doctor(target: Option<&str>) -> crate::Outcome {
-    let output = Command::new("pw-dump")
+    let output = pw_dump_command()
         .arg("-N")
         .output()
         .map_err(pw_dump_error)?;
@@ -353,7 +353,7 @@ impl Drop for Session {
     }
 }
 
-fn monitor_command() -> Command {
+fn pw_dump_command() -> Command {
     use rustix::process::{Signal, getpid, getppid, set_parent_process_death_signal};
     use std::os::unix::process::CommandExt;
 
@@ -571,7 +571,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     let signal = interrupted.clone();
     ctrlc::set_handler(move || signal.store(true, Relaxed)).map_err(failed)?;
     let mut child = Monitor(
-        monitor_command()
+        pw_dump_command()
             .args(["-m", "-N"])
             // Let diagnose handle terminal Ctrl+C and reap pw-dump after saving windows.
             .process_group(0)
