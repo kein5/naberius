@@ -198,7 +198,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut mark_ids = BTreeSet::new();
     let mut gaps = 0u64;
     // At most 65,536 rows can contribute a u64 count each.
-    let mut lost_events = Some(0u128);
+    let mut known_losses = 0u128;
+    let mut unknown_loss = false;
     let mut host_samples = 0;
     let mut cpu_readings = 0;
     let mut highest_cpu = None;
@@ -275,7 +276,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         match (r.kind, r.op) {
             (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
-                lost_events = lost_events.and_then(|total| Some(total + u128::from(r.lost?)));
+                if let Some(lost) = r.lost {
+                    known_losses += u128::from(lost);
+                } else {
+                    unknown_loss = true;
+                }
             }
             (Kind::Gap, _) => {
                 return Err(io::Error::new(
@@ -458,7 +463,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     }
     let interval = match (removed, added, gaps, link_times) {
         (_, _, 1.., _) => {
-            let total = lost_events.map_or_else(|| "unknown".to_owned(), |n| n.to_string());
+            let total = match (unknown_loss, known_losses) {
+                (false, n) => n.to_string(),
+                (true, 0) => "unknown".to_owned(),
+                (true, 1) => "unknown. At least 1 event was lost".to_owned(),
+                (true, n) => format!("unknown. At least {n} events were lost"),
+            };
             format!(
                 "\n\nThe total number of lost events is {total}. Gaps prevent a reliable link interval estimate."
             )
@@ -897,7 +907,9 @@ mod tests {
         };
         let complete = report(&[remove, mark, add]);
         assert!(complete.contains("1 link removal, 1 addition, 0 gaps."));
-        assert!(report(&[gap, mark]).contains("0 link removals, 0 additions, 1 gap."));
+        let unknown = report(&[gap, mark]);
+        assert!(unknown.contains("0 link removals, 0 additions, 1 gap."));
+        assert!(!unknown.contains("At least"));
         assert!(complete.contains("800.000001 ms"));
         assert!(complete.contains("from -800.000000 ms to 0.000001 ms"));
         let before = report(&[remove, Record { t_ns: -1, ..add }, mark]);
@@ -1139,6 +1151,10 @@ mod tests {
             let report = &files(root).unwrap()["report.md"];
             assert!(report.contains("2 gaps"));
             assert!(report.contains(&format!("The total number of lost events is {expected}.")));
+            assert_eq!(
+                report.contains("At least 42 events were lost."),
+                count.is_none()
+            );
         }
     }
 
@@ -1177,11 +1193,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        let mut overflow = Record::new(-2, Kind::Gap, Op::Overflow, 0);
-        overflow.lost = Some(42);
-        let lost = Record::new(-1, Kind::Gap, Op::Lost, 0);
+        let mut overflow = Record::new(-1, Kind::Gap, Op::Overflow, 0);
+        overflow.lost = Some(1);
+        let lost = Record::new(-2, Kind::Gap, Op::Lost, 0);
         let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
-        for row in [overflow, lost, mark] {
+        for row in [lost, overflow, mark] {
             writeln!(events, "{}", json!(row)).unwrap();
         }
         drop(events);
@@ -1190,7 +1206,12 @@ mod tests {
             let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
                 "actual_ns":[-2,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
             fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
-            assert_eq!(run(root, None).is_ok(), gaps == 2);
+            let preview = run(root, None);
+            assert_eq!(preview.is_ok(), gaps == 2);
+            if let Ok(result) = preview {
+                let body = result["files"]["report.md"].as_str().unwrap();
+                assert!(body.contains("unknown. At least 1 event was lost."));
+            }
             assert_eq!(run(root, Some(&zip)).is_ok(), gaps == 2);
             assert_eq!(zip.exists(), gaps == 2);
         }
