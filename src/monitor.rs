@@ -709,13 +709,30 @@ fn load_sample(
     row
 }
 
-fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Vec<Value>>, overflow: &AtomicBool) {
+enum Batch {
+    Items(Vec<Value>),
+    InvalidJson { line: usize, column: usize },
+}
+
+fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Batch>, overflow: &AtomicBool) {
     for batch in serde_json::Deserializer::from_reader(reader).into_iter::<Vec<Value>>() {
-        let Ok(items) = batch else { break };
+        let items = match batch {
+            Ok(items) => items,
+            Err(err) => {
+                // Serde messages can quote private PipeWire values.
+                if !err.is_io() {
+                    let _ = tx.send(Batch::InvalidJson {
+                        line: err.line(),
+                        column: err.column(),
+                    });
+                }
+                break;
+            }
+        };
         if items.is_empty() {
             continue;
         }
-        match tx.try_send(items) {
+        match tx.try_send(Batch::Items(items)) {
             Ok(()) => (),
             Err(mpsc::TrySendError::Full(_)) => {
                 overflow.store(true, Relaxed);
@@ -727,7 +744,7 @@ fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Vec<Value>>, overflow: &
 }
 
 fn initial_graph(
-    rx: &mpsc::Receiver<Vec<Value>>,
+    rx: &mpsc::Receiver<Batch>,
     interrupted: &AtomicBool,
     overflow: &AtomicBool,
 ) -> Result<Graph, (u8, String)> {
@@ -743,7 +760,12 @@ fn initial_graph(
             return Err((130, "interrupted before initial snapshot".into()));
         }
         let batch = match received {
-            Ok(batch) => batch,
+            Ok(Batch::Items(batch)) => batch,
+            Ok(Batch::InvalidJson { line, column }) => {
+                return Err(precondition(format!(
+                    "Invalid initial snapshot from pw-dump at line {line}, column {column}. Run naberius doctor to check the connection."
+                )));
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(precondition(
@@ -833,7 +855,7 @@ pub fn diagnose(
     loop {
         let mut loss = None;
         match rx.recv_timeout(Duration::from_millis(5)) {
-            Ok(batch) => {
+            Ok(Batch::Items(batch)) => {
                 let t = now();
                 graph.update(batch);
                 if graph.identity(id) != identity {
@@ -843,7 +865,9 @@ pub fn diagnose(
                     recorder.push(event);
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => loss = Some(MonitorLoss::Subscription),
+            Ok(Batch::InvalidJson { .. }) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                loss = Some(MonitorLoss::Subscription)
+            }
             Err(_) => (),
         }
         let t = now();
@@ -1057,7 +1081,10 @@ mod tests {
         let input = br#"[] [] [{"id":8,"info":null}] []"#;
         read_batches(input.as_slice(), tx, &overflow);
         assert!(!overflow.load(Relaxed));
-        assert_eq!(rx.recv().unwrap(), vec![json!({"id":8,"info":null})]);
+        let Batch::Items(items) = rx.recv().unwrap() else {
+            panic!("expected a removal")
+        };
+        assert_eq!(items, vec![json!({"id":8,"info":null})]);
         assert!(rx.recv().is_err());
     }
 
@@ -1086,7 +1113,10 @@ mod tests {
         let input = br#"[{"id":8,"info":null}] [] [{"id":9,"info":null}]"#;
         read_batches(input.as_slice(), tx, &overflow);
         assert!(overflow.load(Relaxed));
-        assert_eq!(rx.recv().unwrap(), vec![json!({"id":8,"info":null})]);
+        let Batch::Items(items) = rx.recv().unwrap() else {
+            panic!("expected a removal")
+        };
+        assert_eq!(items, vec![json!({"id":8,"info":null})]);
     }
 
     #[test]
