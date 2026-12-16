@@ -33,7 +33,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         cmd
     };
     let mut command = cli();
-    if matches!(stop, Stop::SaveConflict | Stop::ClosedStderr) {
+    if !matches!(stop, Stop::Interrupt) {
         command.arg("--json").stdout(Stdio::piped());
     }
     let mut monitor = command
@@ -142,6 +142,25 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         thread::sleep(Duration::from_millis(10));
     }
     let code = monitor.wait().unwrap().code().unwrap();
+    if matches!(stop, Stop::ReplaceTarget | Stop::Burst) {
+        let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(
+            error.contains("saved marks [1]") && !error.contains("PRIVATE-"),
+            "{error}"
+        );
+        if matches!(stop, Stop::ReplaceTarget) {
+            assert!(
+                error.contains("target") && error.contains("naberius doctor"),
+                "{error}"
+            );
+        } else {
+            assert!(
+                error.contains("queue") || error.contains("pw-dump"),
+                "{error}"
+            );
+        }
+    }
     if matches!(stop, Stop::ClosedStderr) {
         assert_eq!(code, 130);
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();

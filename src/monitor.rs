@@ -452,10 +452,27 @@ fn save(
     Ok(())
 }
 
-fn monitor_stop(disconnected: bool, interrupted: bool) -> Option<(Stop, u8, &'static str)> {
+enum MonitorLoss {
+    Target,
+    Subscription,
+    Overflow,
+}
+
+fn monitor_stop(loss: Option<MonitorLoss>, interrupted: bool) -> Option<(Stop, u8, &'static str)> {
     // A recorded loss takes precedence even if Ctrl+C arrives during shutdown.
-    if disconnected {
-        Some((Stop::Disconnected, 1, "monitor lost"))
+    if let Some(loss) = loss {
+        let message = match loss {
+            MonitorLoss::Target => {
+                "The monitored target disappeared or was replaced. Run naberius doctor to select the current node"
+            }
+            MonitorLoss::Subscription => {
+                "The pw-dump subscription ended. Run naberius doctor to check the PipeWire connection"
+            }
+            MonitorLoss::Overflow => {
+                "The PipeWire notification queue filled. Retry when there are fewer audio changes"
+            }
+        };
+        Some((Stop::Disconnected, 1, message))
     } else if interrupted {
         Some((Stop::Interrupted, 130, "interrupted"))
     } else {
@@ -686,26 +703,28 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     let mut previous = read_cpu();
     let mut sampled = now();
     loop {
-        let mut disconnected = false;
+        let mut loss = None;
         match rx.recv_timeout(Duration::from_millis(5)) {
             Ok(batch) => {
                 let t = now();
                 graph.update(batch);
                 if graph.identity(id) != identity {
-                    disconnected = true;
+                    loss = Some(MonitorLoss::Target);
                 }
-                for event in graph.changes(if disconnected { u64::MAX } else { id }, t, false) {
+                for event in graph.changes(if loss.is_some() { u64::MAX } else { id }, t, false) {
                     recorder.push(event);
                 }
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => disconnected = true,
+            Err(mpsc::RecvTimeoutError::Disconnected) => loss = Some(MonitorLoss::Subscription),
             Err(_) => (),
         }
         let t = now();
-        if disconnected || overflow.load(Relaxed) {
+        if overflow.load(Relaxed) && !matches!(loss, Some(MonitorLoss::Target)) {
+            loss = Some(MonitorLoss::Overflow);
+        }
+        if loss.is_some() {
             // A pw-dump batch can yield zero or many events on the monitored path.
             recorder.push(Record::new(t, Kind::Gap, Op::Lost, 0));
-            disconnected = true;
         }
         if t - sampled >= SECOND {
             let current = read_cpu();
@@ -716,7 +735,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             sampled = t;
             recorder.push(r);
         }
-        let stop = monitor_stop(disconnected, interrupted.load(Relaxed));
+        let stop = monitor_stop(loss, interrupted.load(Relaxed));
         save_windows(
             &mut recorder,
             t,
@@ -761,16 +780,22 @@ mod tests {
 
     #[test]
     fn monitor_exit_matches_the_reason_used_for_pending_windows() {
-        assert!(monitor_stop(false, false).is_none());
+        assert!(monitor_stop(None, false).is_none());
         assert!(matches!(
-            monitor_stop(false, true),
+            monitor_stop(None, true),
             Some((Stop::Interrupted, 130, "interrupted"))
         ));
         for interrupted in [false, true] {
-            assert!(matches!(
-                monitor_stop(true, interrupted),
-                Some((Stop::Disconnected, 1, "monitor lost"))
-            ));
+            for (loss, hint) in [
+                (MonitorLoss::Target, "target"),
+                (MonitorLoss::Subscription, "pw-dump"),
+                (MonitorLoss::Overflow, "queue"),
+            ] {
+                assert!(matches!(
+                    monitor_stop(Some(loss), interrupted),
+                    Some((Stop::Disconnected, 1, message)) if message.contains(hint)
+                ));
+            }
         }
     }
 
