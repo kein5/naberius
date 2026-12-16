@@ -104,6 +104,7 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
     let root = mock_app_snapshot();
     let invalid = tempfile::tempdir().unwrap();
     let missing = invalid.path().join("PRIVATE-missing");
+    let overlong = invalid.path().join("PRIVATE".repeat(600));
     let file = invalid.path().join("PRIVATE-file");
     fs::write(&file, "keep").unwrap();
     for runtime in [
@@ -111,6 +112,7 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
         ".".as_ref(),
         "relative".as_ref(),
         missing.as_path(),
+        overlong.as_path(),
         file.as_path(),
     ] {
         for command in ["mark --event dropout", "diagnose --target app --out cuts"] {
@@ -133,6 +135,9 @@ fn invalid_runtime_paths_are_reported_without_creating_session_files() {
             let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
             let error = payload["error"].as_str().unwrap();
             assert!(error.contains("XDG_RUNTIME_DIR"), "{command}: {error}");
+            if runtime == overlong {
+                assert!(error.contains("shorter"), "{command}: {error}");
+            }
             assert!(!error.contains("PRIVATE"));
             assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
         }
