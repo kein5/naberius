@@ -597,6 +597,21 @@ impl Drop for Monitor {
     }
 }
 
+fn write_capture_file(
+    dir: &Path,
+    name: &str,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    // Keep local captures private even if a file leaves its staging directory.
+    fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join(name))
+        .and_then(|mut file| write(&mut file))
+        .map_err(|err| io::Error::new(err.kind(), format!("could not write {name} ({err})")))
+}
+
 fn save(
     out: &Path,
     w: Window,
@@ -626,19 +641,16 @@ fn save(
                 "could not create a temporary directory ({kind}). Check that the --out directory still exists and is writable."
             ))
         })?;
-    // Keep local captures private even if a file leaves its staging directory.
-    let mut capture = fs::File::options();
-    capture.write(true).create_new(true).mode(0o600);
     let mut gaps = 0;
-    let mut writer = BufWriter::new(capture.open(temp.path().join("events.jsonl"))?);
-    for event in w.events {
-        gaps += u64::from(event.kind == Kind::Gap);
-        serde_json::to_writer(&mut writer, &event)?;
-        writeln!(writer)?;
-    }
-    writer.flush()?;
-    // Release the events file descriptor before opening the manifest.
-    drop(writer);
+    write_capture_file(temp.path(), "events.jsonl", |file| {
+        let mut writer = BufWriter::new(file);
+        for event in w.events {
+            gaps += u64::from(event.kind == Kind::Gap);
+            serde_json::to_writer(&mut writer, &event)?;
+            writeln!(writer)?;
+        }
+        writer.flush()
+    })?;
     let manifest = Manifest {
         schema_version: 1,
         mark_id: w.id,
@@ -650,9 +662,9 @@ fn save(
         gaps,
         stop,
     };
-    capture
-        .open(temp.path().join("manifest.json"))?
-        .write_all(&serde_json::to_vec(&manifest)?)?;
+    write_capture_file(temp.path(), "manifest.json", |file| {
+        file.write_all(&serde_json::to_vec(&manifest)?)
+    })?;
     rustix::fs::renameat_with(
         rustix::fs::CWD,
         temp.path(),
@@ -1331,6 +1343,20 @@ mod tests {
         let report = read("report.md");
         assert!(report.contains("The total number of lost events is 6."));
         assert!(report.contains("Partial window."));
+    }
+
+    #[test]
+    fn capture_write_errors_preserve_the_file_name_and_error_kind_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = write_capture_file(dir.path(), "manifest.json", |file| {
+            file.write_all(b"{")?;
+            Err(io::ErrorKind::StorageFull.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        let message = error.to_string();
+        assert!(message.contains("manifest.json"), "{message}");
+        assert!(!message.contains(dir.path().to_str().unwrap()), "{message}");
     }
 
     #[test]
