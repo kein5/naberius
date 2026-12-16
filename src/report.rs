@@ -677,6 +677,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
+            if time > 0 && interval.is_some_and(|ns| ns > time) {
+                note.push_str(" This CPU sample includes time both before and after the mark.");
+            }
             if interval.is_some_and(|ns| ns > time - lo) {
                 note.push_str(" This CPU sample includes time before the saved window.");
             }
@@ -1143,6 +1146,37 @@ mod tests {
                 report.contains("This CPU sample includes time before the saved window."),
                 outside,
                 "{interval:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn peak_cpu_spans_the_mark_only_when_it_includes_time_on_both_sides() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
+            "actual_ns":[-500000000,500000000],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (end, interval, spans) in [
+            (0, Some(1), false),
+            (100_000_000, None, false),
+            (100_000_000, Some(99_999_999), false),
+            (100_000_000, Some(100_000_000), false),
+            (100_000_000, Some(100_000_001), true),
+            (100_000_000, Some(i64::MAX), true),
+        ] {
+            let mut sample = Record::new(end, Kind::Load, Op::Sample, 0);
+            sample.seq = 1;
+            sample.cpu_permille = Some(800);
+            sample.interval_ns = interval;
+            let rows = format!("{}\n{}\n", json!(mark), json!(sample));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert_eq!(
+                report.contains("This CPU sample includes time both before and after the mark."),
+                spans,
+                "{end}, {interval:?}"
             );
         }
     }
