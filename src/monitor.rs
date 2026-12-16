@@ -165,14 +165,15 @@ fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, 
             }
             // A full accept queue still belongs to a running session.
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => ids.push(id),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
-                ) =>
-            {
+            Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => {
+                if session.is_some() {
+                    return Err(precondition(format!(
+                        "Session {id} refused the connection. Check that naberius diagnose is running and use the ID shown after 'Ready, session'."
+                    )));
+                }
                 return Ok(());
             }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(e) if e.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
                 return Err(failed(SOCKET_PATH_TOO_LONG));
             }
@@ -1169,7 +1170,11 @@ mod tests {
         for id in [4, 5, 99] {
             assert_eq!(connect(Some(id)).unwrap_err(), missing_session(Some(id)));
         }
-        assert_eq!(connect(Some(1)).unwrap_err().0, 4);
+        let (code, message) = connect(Some(1)).unwrap_err();
+        assert_eq!(code, 4);
+        assert!(message.contains("Session 1 refused the connection"));
+        assert!(message.contains("Ready, session"));
+        assert!(!message.contains(dir.path().to_str().unwrap()));
         let selected = connect(None).unwrap();
         assert_eq!(
             selected.peer_addr().unwrap().as_pathname(),
