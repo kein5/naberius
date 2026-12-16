@@ -580,7 +580,9 @@ fn malformed_mark_replies_leave_acceptance_unconfirmed() {
     let runtime = tempfile::tempdir().unwrap();
     let dir = runtime.path().join("naberius");
     std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    const TRUNCATED: &str = r#"{"error":"PRIVATE-truncated"#;
     for reply in [
+        "",
         r#"[1,[-1000000000,0]]"#,
         r#"["PRIVATE-rejection"]"#,
         // Keep duplicate keys on the wire. A JSON map would collapse them before parsing.
@@ -589,7 +591,7 @@ fn malformed_mark_replies_leave_acceptance_unconfirmed() {
         r#"{"error":"PRIVATE-first","error":"PRIVATE-second"}"#,
         r#"{"mark_id":1,"requested_ns":[-1000000000,0],"error":"PRIVATE-conflict"}"#,
         r#"{"mark_id":1,"requested_ns":[-1000000000,0]}PRIVATE-trailing"#,
-        r#"{"error":"PRIVATE-truncated"#,
+        TRUNCATED,
     ] {
         let path = dir.join("42.sock");
         let listener = UnixListener::bind(&path).unwrap();
@@ -611,7 +613,13 @@ fn malformed_mark_replies_leave_acceptance_unconfirmed() {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         let error = payload["error"].as_str().unwrap();
-        assert!(error.contains("Invalid mark reply") && error.contains("Saved mark"));
+        let expected = match reply {
+            "" => "closed the connection without a mark reply",
+            TRUNCATED => "Incomplete mark reply",
+            _ => "Invalid mark reply",
+        };
+        assert!(error.contains(expected), "{error}");
+        assert!(error.contains("Saved mark") && error.contains("may have been accepted"));
         assert!(error.contains("before retrying"));
         assert!(error.contains("separate mark with a new timestamp"));
         assert!(payload.get("result").is_none());

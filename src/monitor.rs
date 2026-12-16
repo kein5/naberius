@@ -467,7 +467,18 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     if bytes.len() > LIMIT as usize {
         return Err(invalid());
     }
-    let reply: MarkReply = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    if bytes.is_empty() {
+        return Err(unconfirmed_mark(
+            "The monitoring session closed the connection without a mark reply",
+        ));
+    }
+    let reply: MarkReply = serde_json::from_slice(&bytes).map_err(|err| {
+        if err.is_eof() {
+            unconfirmed_mark("Incomplete mark reply from the monitoring session")
+        } else {
+            invalid()
+        }
+    })?;
     match reply {
         MarkReply::Rejected { error } if valid_rejection(&error) => Err(precondition(error)),
         MarkReply::Accepted {
@@ -1723,7 +1734,7 @@ mod tests {
         writer.shutdown(std::net::Shutdown::Write).unwrap();
         let (code, message) = read_mark_reply(reader).unwrap_err();
         assert_eq!(code, 1);
-        assert!(message.contains("Invalid mark reply"));
+        assert!(message.contains("Incomplete mark reply"));
         assert!(message.contains("Saved mark"));
         assert!(message.contains("separate mark with a new timestamp"));
     }
