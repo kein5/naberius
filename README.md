@@ -63,7 +63,11 @@ target/debug/naberius mark --event dropout
 
 If several sessions are running, append `--session ID` using the number printed by `diagnose` in the first terminal. If you omit the ID when several sessions are running, `mark --json` returns their IDs in `available_session_ids` and exits with status `4` without sending a mark. Keep the `target/debug/` prefix when running from the repository root.
 
-**3. Review the report.** Wait for `Saved mark 1` in the first terminal, then press <kbd>Ctrl</kbd>+<kbd>C</kbd> there. Preview the redacted report before deciding what to share.
+If the audio cuts out again, run the same mark command for each dropout. Even when recording windows overlap, each accepted mark gets its own directory (`./cuts/1`, `./cuts/2`, and so on). Wait for `Saved mark` for each one before stopping the monitor.
+
+With four windows still open, `mark` rejects the next request and exits with status `4`. In JSON output, the `error` field contains `four windows already open`. The request isn't queued. Wait for the next `Saved mark` before marking another dropout. Each new mark uses its own timestamp.
+
+**3. Review the report.** For a single dropout, wait for `Saved mark 1` in the first terminal, then press <kbd>Ctrl</kbd>+<kbd>C</kbd> there. Preview the redacted report before deciding what to share.
 
 ```sh
 target/debug/naberius report ./cuts/1 --preview
