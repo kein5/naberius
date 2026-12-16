@@ -181,6 +181,10 @@ pub fn doctor(target: Option<&str>, details: &mut crate::inspector::Details) -> 
     Ok(result)
 }
 
+fn path_too_long(err: &io::Error) -> bool {
+    err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error())
+}
+
 fn session_directory(create: bool) -> io::Result<PathBuf> {
     let runtime = PathBuf::from(
         env::var_os("XDG_RUNTIME_DIR")
@@ -191,7 +195,7 @@ fn session_directory(create: bool) -> io::Result<PathBuf> {
     }
     let path = runtime.join("naberius");
     let session_error = |err: io::Error| {
-        if err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) {
+        if path_too_long(&err) {
             return io::Error::other(SOCKET_PATH_TOO_LONG);
         }
         // A missing child under a valid runtime directory just means no session.
@@ -257,7 +261,7 @@ fn read_mark_request(mut stream: &UnixStream, deadline: Instant) -> io::Result<b
     }
 }
 
-const SOCKET_PATH_TOO_LONG: &str = "Session socket path is too long. Use a shorter absolute XDG_RUNTIME_DIR for both diagnose and mark.";
+const SOCKET_PATH_TOO_LONG: &str = "Session socket path is too long. Set XDG_RUNTIME_DIR to a shorter absolute path to the same directory for diagnose, mark and doctor.";
 
 fn session_id(entry: &fs::DirEntry) -> Option<u32> {
     let name = entry.file_name();
@@ -283,6 +287,7 @@ fn refused_session_ids() -> io::Result<Vec<u32>> {
         if let Err(err) = try_connect_session(&entry.path()) {
             match err.kind() {
                 io::ErrorKind::ConnectionRefused => ids.push(id),
+                _ if path_too_long(&err) => return Err(io::Error::other(SOCKET_PATH_TOO_LONG)),
                 io::ErrorKind::NotFound | io::ErrorKind::WouldBlock => (),
                 _ => return Err(err),
             }
@@ -327,7 +332,7 @@ fn connect_session(
                 return Ok(());
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(e) if e.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
+            Err(e) if path_too_long(&e) => {
                 return Err(failed(SOCKET_PATH_TOO_LONG));
             }
             Err(e) => {
@@ -1080,7 +1085,7 @@ pub fn diagnose(
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
                 failed(format!("Could not create the output directory ({err}). Choose a new path with --out under a writable parent directory."))
             }
-            _ if err.raw_os_error() == Some(rustix::io::Errno::NAMETOOLONG.raw_os_error()) => {
+            _ if path_too_long(&err) => {
                 failed("The output directory path is too long. Choose a shorter path with --out.")
             }
             _ => failed(err),
