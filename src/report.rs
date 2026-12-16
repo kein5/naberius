@@ -323,6 +323,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     return Err(invalid_mark("Found a duplicate object_id among marks."));
                 }
             }
+            (Kind::Trial, op) if !matches!(op, Op::Start | Op::Stop) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Invalid trial phase in events.jsonl at line {}. Expected start or stop.",
+                        index + 1
+                    ),
+                ));
+            }
             (Kind::Link, Op::Remove) => {
                 removed += 1;
                 removal = Some(r);
@@ -1018,6 +1027,34 @@ mod tests {
                 }
             }
             assert_eq!(zip.exists(), error.is_none());
+        }
+    }
+
+    #[test]
+    fn trial_rows_only_accept_trial_phases() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let zip = root.join("report.zip");
+        for op in [Op::Start, Op::Stop, Op::Dropout, Op::Sample, Op::Remove] {
+            let mut trial = Record::new(-1, Kind::Trial, op, 2);
+            trial.trial_id = Some(2);
+            let rows = format!("{}\n{}\n", json!(trial), json!(mark));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            if matches!(op, Op::Start | Op::Stop) {
+                run(root, None).unwrap();
+                continue;
+            }
+            for out in [None, Some(zip.as_path())] {
+                let err = run(root, out).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert!(err.to_string().contains("events.jsonl at line 1"));
+                assert!(err.to_string().contains("start or stop"));
+            }
+            assert!(!zip.exists());
         }
     }
 
