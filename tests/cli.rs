@@ -145,6 +145,8 @@ fn report_guides_users_to_a_complete_capture_directory() {
         }
     };
     check_input("PRIVATE-missing/1", "Capture directory not found");
+    #[cfg(target_os = "linux")]
+    check_input(&"PRIVATE".repeat(100), "Could not open manifest.json");
     check_input(".", "Missing manifest.json");
     let manifest = dir.path().join("manifest.json");
     std::fs::create_dir(&manifest).unwrap();
@@ -162,6 +164,12 @@ fn report_guides_users_to_a_complete_capture_directory() {
     check_input(".", "Missing events.jsonl");
     check_input("manifest.json", "directory path");
     let events = dir.path().join("events.jsonl");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("events.jsonl", &events).unwrap();
+        check_input(".", "Could not open events.jsonl");
+        std::fs::remove_file(&events).unwrap();
+    }
     #[cfg(target_os = "linux")]
     if !rustix::process::geteuid().is_root() {
         use std::os::unix::fs::PermissionsExt;
