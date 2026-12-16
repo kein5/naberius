@@ -868,6 +868,54 @@ mod tests {
     }
 
     #[test]
+    fn recreated_default_source_updates_the_reference_and_the_incoming_link() {
+        let mut graph = Graph::default();
+        let mic = |serial: u64| {
+            json!({"id":10,"type":"PipeWire:Interface:Node",
+                "info":{"props":{"object.serial":serial,"node.name":"mic"}}})
+        };
+        graph.update(vec![
+            mic(110),
+            node(20),
+            link(30, 10, 20),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]}),
+        ]);
+        graph.changes(20, 0, true);
+        let target = graph.identity(20).unwrap();
+        let old = graph.identity(10).unwrap();
+
+        // The default name stays the same, with no new metadata notification.
+        graph.update(vec![
+            mic(210),
+            json!({"id":30,"info":null}),
+            link(40, 10, 20),
+        ]);
+        let new = graph.identity(10).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(graph.identity(20), Some(target));
+        let changes = graph.changes(20, 1, false);
+        assert_eq!(changes.len(), 5);
+        let event = |kind, op| {
+            changes
+                .iter()
+                .find(|r| r.kind == kind && r.op == op)
+                .unwrap()
+        };
+        assert_eq!(event(Kind::Node, Op::Remove).object_id, old);
+        let added = event(Kind::Node, Op::Add);
+        assert_eq!((added.object_id, added.generation), (new, 2));
+        let default = event(Kind::Default, Op::Change);
+        assert_eq!((default.from, default.to), (Some(old), Some(new)));
+        for (op, source) in [(Op::Remove, old), (Op::Add, new)] {
+            let edge = event(Kind::Link, op);
+            assert_eq!((edge.from, edge.to), (Some(source), Some(target)));
+        }
+        assert!(graph.changes(20, 2, false).is_empty());
+    }
+
+    #[test]
     fn default_reference_requires_a_unique_node_name() {
         let mut graph = Graph::default();
         graph.update(vec![
