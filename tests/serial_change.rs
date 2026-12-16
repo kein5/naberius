@@ -75,6 +75,12 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         json!([{"id":8,"type":"ignored"},{"id":9,"type":"PipeWire:Interface:"}])
     )
     .unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!([{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{}}}])
+    )
+    .unwrap();
     writeln!(input, "{}", batch(41)).unwrap();
     let mut ready = String::new();
     BufReader::new(monitor.stderr.as_mut().unwrap())

@@ -31,7 +31,10 @@ impl Graph {
         }
     }
 
-    pub fn update(&mut self, items: Vec<Value>) {
+    /// Returns whether this batch supplied registry state for startup.
+    /// Tracked objects need a serial, but other interfaces such as Core do not.
+    pub fn update(&mut self, items: Vec<Value>) -> bool {
+        let mut has_registry_state = false;
         for item in items {
             let Some(id) = item["id"].as_u64() else {
                 continue;
@@ -53,6 +56,7 @@ impl Graph {
                 "Port" => Kind::Port,
                 "Link" => Kind::Link,
                 "Metadata" => {
+                    has_registry_state = true;
                     // Registry IDs can change interfaces without an intervening removal.
                     self.objects.remove(&id);
                     // An omitted name in a delta does not establish a change of owner.
@@ -80,6 +84,7 @@ impl Graph {
                     continue;
                 }
                 _ => {
+                    has_registry_state = true;
                     // The new interface is not tracked, but it owns this ID now.
                     self.objects.remove(&id);
                     self.clear_default_owner(id);
@@ -91,6 +96,7 @@ impl Graph {
             let Some(serial) = p["object.serial"].as_u64() else {
                 continue;
             };
+            has_registry_state = true;
             self.clear_default_owner(id);
             let mut row = if let Some(old) = self
                 .objects
@@ -135,6 +141,7 @@ impl Graph {
                 },
             );
         }
+        has_registry_state
     }
     fn targets(&self, target: Option<&str>) -> impl Iterator<Item = (u64, &Object)> {
         let serial = target
