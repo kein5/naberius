@@ -614,6 +614,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 json!(op).as_str().unwrap()
             )
         }
+        (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && new.t_ns < old.t_ns => {
+            format!(
+                "\n\nThe timeline records the link addition at {} ms before the removal at {} ms. It shows no subsequent addition in this window.",
+                milliseconds(new.t_ns),
+                milliseconds(old.t_ns)
+            )
+        }
         (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && old.t_ns == new.t_ns => {
             format!(
                 "\n\nThe link removal and addition share the same timestamp ({} ms). The timeline cannot establish their actual order or elapsed time.",
@@ -1476,6 +1483,14 @@ mod tests {
             op: Op::Remove,
             ..add
         };
+        let reversed = report(&[early_add, mark, late_remove]);
+        assert!(reversed.contains(
+            "The timeline records the link addition at -800.000000 ms before the removal at 0.000001 ms."
+        ), "{reversed}");
+        assert!(reversed.contains("no subsequent addition"));
+        assert!(!reversed.contains("observed interval"));
+        assert!(!reversed.contains("was then added"));
+        assert!(!reversed.contains("same timestamp"));
         for rows in [
             vec![
                 remove,
@@ -1520,11 +1535,21 @@ mod tests {
             vec![remove, mark, Record { to: Some(6), ..add }],
             vec![remove, mark, Record { epoch: 2, ..add }],
             vec![unknown(remove), mark, unknown(add)],
-            vec![early_add, mark, late_remove],
+            vec![early_add, gap, mark, late_remove],
+            vec![
+                early_add,
+                mark,
+                Record {
+                    epoch: 2,
+                    ..late_remove
+                },
+            ],
+            vec![early_add, Record { t_ns: -1, ..add }, mark, late_remove],
             vec![remove, Record { t_ns: -1, ..remove }, mark, add],
             vec![remove, Record { t_ns: -1, ..add }, mark, add],
         ] {
             let body = report(&rows);
+            assert!(!body.contains("no subsequent addition"), "{rows:?}");
             assert!(!body.contains("same timestamp"), "{rows:?}");
             assert!(!body.contains("observed interval"), "{rows:?}");
             assert!(!body.contains("was then added"), "{rows:?}");
