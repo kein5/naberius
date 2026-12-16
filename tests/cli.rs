@@ -68,6 +68,23 @@ fn invalid_arguments() {
     }
 }
 #[test]
+fn bench_help_identifies_unavailable_commands() {
+    for command in ["preflight", "calibrate", "run", "compare"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["bench", command, "--help"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{command}");
+        assert!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("currently unavailable"),
+            "{command}"
+        );
+    }
+}
+
+#[test]
 fn bench_is_gated() {
     let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
         .args(["bench", "calibrate", "--out", "unused", "--json"])
