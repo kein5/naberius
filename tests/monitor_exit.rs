@@ -104,6 +104,11 @@ fn failed_accept_stops_monitoring_and_reports_pending_save_failures() {
     stderr.read_to_string(&mut message).unwrap();
     assert!(message.contains("Could not accept"), "{message}");
     assert!(message.contains("Could not save mark 1"), "{message}");
+    assert!(message.contains("events.jsonl"), "{message}");
+    assert!(
+        !message.contains(root.path().to_str().unwrap()),
+        "{message}"
+    );
     assert!(!root.path().join("cuts/1").exists());
 }
 
