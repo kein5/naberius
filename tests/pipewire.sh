@@ -203,3 +203,35 @@ unzip -p "$out/default.zip" timeline.csv | awk -F, '
     exit !(original!="" && connected!="" && original!=connected && !rewired &&
            changes==1 && previous==original && current==connected)
   }'
+
+# Compare notification times in the shared ZIP, independent of scheduling delays.
+before_reconnect=$(pw-link -l)
+"$bin" diagnose --target app --after 1s --out "$out/reconnect" &
+pid=$!
+for i in {1..100}; do test -d "$out/reconnect" && break; sleep .05; done
+test -d "$out/reconnect"
+pw-link -d second:capture_MONO app:playback_MONO
+"$bin" mark --event dropout --session "$pid"
+pw-link second:capture_MONO app:playback_MONO
+for i in {1..100}; do test -d "$out/reconnect/1" && break; sleep .05; done
+test -d "$out/reconnect/1"
+kill -INT "$pid"
+status=0
+wait "$pid" || status=$?
+test "$status" = 130
+# Recreating the link may give it a new registry ID.
+[[ $(pw-link -l) == "$before_reconnect" ]]
+check_default
+"$bin" report "$out/reconnect/1" --redact --out "$out/reconnect.zip"
+report=$(unzip -p "$out/reconnect.zip" report.md)
+[[ $report == *'This measures notification timing only.'* ]]
+unzip -p "$out/reconnect.zip" timeline.csv | awk -F, -v report="$report" '
+  $2=="link" && $6=="remove" { start=$1; src=$4; dst=$5 }
+  $2=="link" && $6=="add" && $4==src && $5==dst { finish=$1 }
+  END {
+    split(report, parts, "for the same endpoints was ")
+    elapsed=parts[2]+0
+    exit !(src!="" && dst!="" && finish>start && elapsed>0 &&
+           sprintf("%.6f", elapsed) == sprintf("%.6f", finish-start) &&
+           index(report, "from " start " ms to " finish " ms."))
+  }'
