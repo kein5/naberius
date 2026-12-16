@@ -287,6 +287,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         manifest["statistics_reason"] = json!(reason);
     }
     let mut aliases = BTreeMap::new();
+    let mut trial_aliases = BTreeMap::new();
     let mut timeline = String::from(
         "t_ms,kind,object,from,to,op,lost,state,interval_ns,cpu_permille,memory_bytes,role\n",
     );
@@ -550,25 +551,27 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Node, Some(_)) => "upstream",
             _ => "",
         };
-        let mut name = |id: Option<u64>| {
-            let number = id.map(|id| {
-                let next = aliases.len() + 1;
-                *aliases.entry((r.epoch, id)).or_insert(next)
-            });
-            csv_number("A", number)
+        let mut name = |id| {
+            let next = aliases.len() + 1;
+            *aliases.entry((r.epoch, id)).or_insert(next)
+        };
+        let object = match r.kind {
+            Kind::Mark | Kind::Gap | Kind::Load | Kind::Default => csv_number("", None),
+            Kind::Trial => {
+                let key = (r.epoch, r.trial_id.unwrap_or(r.object_id));
+                let next = trial_aliases.len() + 1;
+                csv_number("T", Some(*trial_aliases.entry(key).or_insert(next)))
+            }
+            _ => csv_number("A", Some(name(r.object_id))),
         };
         writeln!(
             timeline,
             "{},{},{},{},{},{},{},{},{},{},{},{role}",
             milliseconds(r.t_ns),
             json!(r.kind).as_str().unwrap(),
-            if matches!(r.kind, Kind::Mark | Kind::Gap | Kind::Load | Kind::Default) {
-                name(None)
-            } else {
-                name(Some(r.object_id))
-            },
-            name(r.from),
-            name(r.to),
+            object,
+            csv_number("A", r.from.map(&mut name)),
+            csv_number("A", r.to.map(&mut name)),
             json!(r.op).as_str().unwrap(),
             csv_number("", r.lost),
             json!(r.state).as_str().unwrap_or_default(),
@@ -2390,6 +2393,41 @@ mod tests {
             }
             assert_eq!(zip.exists(), error.is_none());
         }
+    }
+
+    #[test]
+    fn trial_aliases_are_independent_of_graph_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-4,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let trial = |t, op, id| Record {
+            trial_id: Some(id),
+            ..Record::new(t, Kind::Trial, op, 42)
+        };
+        let rows = [
+            trial(-4, Op::Start, 42),
+            Record::new(-3, Kind::Node, Op::Add, 42),
+            trial(-2, Op::Stop, 42),
+            trial(-1, Op::Start, 43),
+            Record {
+                seq: 1,
+                ..Record::new(-1, Kind::Trial, Op::Stop, 43)
+            },
+            Record::new(0, Kind::Mark, Op::Dropout, 1),
+        ];
+        let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+        for row in rows {
+            writeln!(events, "{}", json!(row)).unwrap();
+        }
+        drop(events);
+        let csv = files(root).unwrap().remove("timeline.csv").unwrap();
+        assert!(csv.contains(",trial,T1,,,start,"), "{csv}");
+        assert!(csv.contains(",node,A1,,,add,"));
+        assert!(csv.contains(",trial,T1,,,stop,"));
+        assert!(csv.contains(",trial,T2,,,start,"));
+        assert!(csv.contains(",trial,T2,,,stop,"));
     }
 
     #[test]
