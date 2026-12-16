@@ -41,7 +41,8 @@ pub struct Manifest {
 }
 
 // Preserve nanoseconds even for intervals too large to represent exactly as f64.
-fn milliseconds(ns: i64) -> impl fmt::Display {
+fn milliseconds(ns: impl Into<i128>) -> impl fmt::Display {
+    let ns = ns.into();
     let sign = if ns < 0 { "-" } else { "" };
     let magnitude = ns.unsigned_abs();
     fmt::from_fn(move |f| {
@@ -800,18 +801,30 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "\n\nLoad samples in timeline.csv cover the whole host. CPU usage was available in {cpu_readings} of {host_samples} and memory usage in {memory_readings} of {host_samples}. The cpu_permille column uses 1000 for 100% CPU usage."
         );
         if let Some((cpu, time, interval)) = highest_cpu {
-            let span = interval
-                .map(|ns| format!(" over {} ms ending", milliseconds(ns)))
-                .unwrap_or_default();
             write!(
                 note,
-                " Highest observed host CPU usage was {:.1}%{span} at {:.6} ms.",
-                f64::from(cpu) / 10.0,
-                time as f64 / 1e6
+                " Highest observed host CPU usage was {:.1}%",
+                f64::from(cpu) / 10.0
             )
-            .expect("writing to a String cannot fail");
-            if interval.is_none() {
-                note.push_str(" The start time of this CPU sample is unknown.");
+            .unwrap();
+            if let Some(ns) = interval {
+                // A valid interval can begin before i64::MIN relative to the mark.
+                let start = i128::from(time) - i128::from(ns);
+                write!(
+                    note,
+                    " over {} ms from {} ms to {} ms.",
+                    milliseconds(ns),
+                    milliseconds(start),
+                    milliseconds(time)
+                )
+                .unwrap();
+            } else {
+                write!(
+                    note,
+                    " at {} ms. The start time of this CPU sample is unknown.",
+                    milliseconds(time)
+                )
+                .unwrap();
             }
             if time > 0 && interval.is_some_and(|ns| ns > time) {
                 note.push_str(" This CPU sample includes time both before and after the mark.");
@@ -1354,7 +1367,7 @@ mod tests {
             );
             if interval == Some(i64::MAX) {
                 assert!(
-                    report.contains("over 9223372036854.775807 ms ending"),
+                    report.contains("over 9223372036854.775807 ms from -9223372036954.775807 ms to -100.000000 ms"),
                     "{report}"
                 );
             }
@@ -1374,13 +1387,18 @@ mod tests {
             "actual_ns":[-500000000,500000000],"stats_available":false,"gaps":0,"stop":"complete"});
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        for (end, interval, spans) in [
-            (0, Some(1), false),
-            (100_000_000, None, false),
-            (100_000_000, Some(99_999_999), false),
-            (100_000_000, Some(100_000_000), false),
-            (100_000_000, Some(100_000_001), true),
-            (100_000_000, Some(i64::MAX), true),
+        for (end, interval, spans, start) in [
+            (0, Some(1), false, Some("-0.000001")),
+            (100_000_000, None, false, None),
+            (100_000_000, Some(99_999_999), false, Some("0.000001")),
+            (100_000_000, Some(100_000_000), false, Some("0.000000")),
+            (100_000_000, Some(100_000_001), true, Some("-0.000001")),
+            (
+                100_000_000,
+                Some(i64::MAX),
+                true,
+                Some("-9223372036754.775807"),
+            ),
         ] {
             let mut sample = Record::new(end, Kind::Load, Op::Sample, 0);
             sample.seq = 1;
@@ -1389,6 +1407,11 @@ mod tests {
             let rows = format!("{}\n{}\n", json!(mark), json!(sample));
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
+            if let Some(start) = start {
+                assert!(report.contains(&format!("from {start} ms to ")), "{report}");
+            } else {
+                assert!(report.contains("The start time of this CPU sample is unknown."));
+            }
             assert_eq!(
                 report.contains("This CPU sample includes time both before and after the mark."),
                 spans,
@@ -1474,7 +1497,7 @@ mod tests {
             (
                 vec![host, high, mark],
                 Some((2, 2, 0)),
-                Some("87.3% over 1002.345678 ms ending at -0.000001 ms"),
+                Some("87.3% over 1002.345678 ms from -1002.345679 ms to -0.000001 ms"),
                 None,
             ),
             (vec![host, equal, mark], Some((2, 2, 0)), cpu_quarter, None),
