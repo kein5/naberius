@@ -722,14 +722,25 @@ fn send_mark_reply(
     outcome
 }
 
-fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> {
-    let delta = total.checked_sub(old)?;
-    let busy = delta.checked_sub(idle.checked_sub(prev_idle)?)?;
+type CpuCounters = [u64; 8];
+
+fn cpu_permille(previous: CpuCounters, current: CpuCounters) -> Option<u16> {
+    // Subtract before summing so growth in one counter cannot hide a decrease in another.
+    let mut delta = 0u64;
+    let mut busy = 0u64;
+    for (index, (old, new)) in previous.into_iter().zip(current).enumerate() {
+        let ticks = new.checked_sub(old)?;
+        delta = delta.checked_add(ticks)?;
+        // Exclude idle and iowait from busy time.
+        if !matches!(index, 3 | 4) {
+            busy += ticks;
+        }
+    }
     let permille = (u128::from(busy) * 1000).checked_div(u128::from(delta))?;
     Some(permille as u16)
 }
 
-fn cpu_counters(mut stat: impl BufRead) -> Option<(u64, u64)> {
+fn cpu_counters(mut stat: impl BufRead) -> Option<CpuCounters> {
     let mut aggregate = String::new();
     stat.read_line(&mut aggregate).ok()?;
     let mut fields = aggregate.split_whitespace();
@@ -741,8 +752,8 @@ fn cpu_counters(mut stat: impl BufRead) -> Option<(u64, u64)> {
     for counter in &mut cpu {
         *counter = fields.next()?.parse().ok()?;
     }
-    let total = cpu.iter().try_fold(0u64, |sum, n| sum.checked_add(*n))?;
-    Some((total, cpu[3].checked_add(cpu[4])?))
+    cpu.iter().try_fold(0u64, |sum, n| sum.checked_add(*n))?;
+    Some(cpu)
 }
 
 fn used_memory(mut input: impl BufRead) -> Option<u64> {
@@ -771,7 +782,7 @@ fn used_memory(mut input: impl BufRead) -> Option<u64> {
     None
 }
 
-fn read_cpu() -> Option<(u64, u64)> {
+fn read_cpu() -> Option<CpuCounters> {
     // Keep read-ahead small even on hosts with many per-CPU rows.
     let stat = fs::File::open("/proc/stat").ok()?;
     cpu_counters(BufReader::with_capacity(256, stat))
@@ -780,15 +791,15 @@ fn read_cpu() -> Option<(u64, u64)> {
 fn load_sample(
     t: i64,
     interval: i64,
-    previous: &mut Option<(u64, u64)>,
-    current: Option<(u64, u64)>,
+    previous: &mut Option<CpuCounters>,
+    current: Option<CpuCounters>,
     memory: Option<u64>,
 ) -> Record {
     let mut row = Record::new(t, Kind::Load, Op::Sample, 0);
     row.interval_ns = Some(interval);
     row.memory_bytes = memory;
-    if let (Some((old, prev_idle)), Some((total, idle))) = (*previous, current) {
-        row.cpu_permille = cpu_permille(old, prev_idle, total, idle);
+    if let (Some(old), Some(new)) = (*previous, current) {
+        row.cpu_permille = cpu_permille(old, new);
     }
     *previous = current;
     row
@@ -1497,7 +1508,7 @@ mod tests {
     #[test]
     fn cpu_sampling_stops_after_the_aggregate_row() {
         let mut stat = b"cpu 50 0 0 45 5 0 0 1 10 0\ncpu0 20 0 0 20 0 0 0 0\n".as_slice();
-        assert_eq!(cpu_counters(&mut stat), Some((101, 50)));
+        assert_eq!(cpu_counters(&mut stat), Some([50, 0, 0, 45, 5, 0, 0, 1]));
         assert_eq!(stat, b"cpu0 20 0 0 20 0 0 0 0\n");
         let incomplete = b"cpu 50 0 0 45 5\n0 0 1\n";
         assert_eq!(cpu_counters(incomplete.as_slice()), None);
@@ -1522,7 +1533,7 @@ mod tests {
         assert_eq!(cpu_counters("cpu 50 0 0 50 0".as_bytes()), None);
         assert_eq!(
             cpu_counters("cpu  50 0 0 45 5 0 0 1 10 0".as_bytes()),
-            Some((101, 50))
+            Some([50, 0, 0, 45, 5, 0, 0, 1])
         );
         for input in [
             "MemTotal: 100 MB\nMemAvailable: 60 kB",
@@ -1544,7 +1555,7 @@ mod tests {
             let stat = format!("cpu {} 0 0 0 0 0 0 {extra}", u64::MAX - 1);
             cpu_counters(stat.as_bytes())
         };
-        assert_eq!(cpu(1), Some((u64::MAX, 0)));
+        assert_eq!(cpu(1), Some([u64::MAX - 1, 0, 0, 0, 0, 0, 0, 1]));
         assert_eq!(cpu(2), None);
 
         let max_kb = u64::MAX / 1024;
@@ -1573,25 +1584,52 @@ mod tests {
         assert_eq!((row.cpu_permille, row.memory_bytes), (Some(600), None));
 
         let missing = load_sample(20, 10, &mut previous, cpu_counters("".as_bytes()), memory);
-        let resumed = load_sample(30, 10, &mut previous, Some((130, 60)), memory);
+        let resumed = load_sample(
+            30,
+            10,
+            &mut previous,
+            Some([70, 0, 0, 60, 0, 0, 0, 0]),
+            memory,
+        );
         for row in [missing, resumed] {
             assert_eq!((row.cpu_permille, row.memory_bytes), (None, memory));
             assert_eq!(row.interval_ns, Some(10));
         }
-        let next = load_sample(40, 10, &mut previous, Some((140, 61)), memory);
+        let next = load_sample(
+            40,
+            10,
+            &mut previous,
+            Some([79, 0, 0, 61, 0, 0, 0, 0]),
+            memory,
+        );
         assert_eq!((next.cpu_permille, next.memory_bytes), (Some(900), memory));
     }
 
     #[test]
+    fn a_counter_decrease_hidden_by_other_cpu_time_only_invalidates_one_interval() {
+        let mut previous = cpu_counters(b"cpu 50 0 10 40 5 0 0 0".as_slice());
+        // Idle grows by six while iowait falls by one.
+        let current = cpu_counters(b"cpu 55 0 10 46 4 0 0 0".as_slice());
+        let row = load_sample(10, 10, &mut previous, current, Some(1024));
+        assert_eq!((row.cpu_permille, row.memory_bytes), (None, Some(1024)));
+
+        let next = cpu_counters(b"cpu 60 0 10 51 4 0 0 0".as_slice());
+        let row = load_sample(20, 10, &mut previous, next, None);
+        assert_eq!(row.cpu_permille, Some(500));
+    }
+
+    #[test]
     fn cpu_samples_distinguish_invalid_deltas_from_idle_and_busy_intervals() {
-        assert_eq!(cpu_permille(100, 50, 110, 49), None);
-        assert_eq!(cpu_permille(100, 50, 110, 61), None);
-        assert_eq!(cpu_permille(100, 50, 99, 51), None);
-        assert_eq!(cpu_permille(100, 50, 100, 50), None);
-        assert_eq!(cpu_permille(100, 50, 110, 60), Some(0));
-        assert_eq!(cpu_permille(100, 50, 110, 50), Some(1000));
-        assert_eq!(cpu_permille(100, 50, 110, 56), Some(400));
-        assert_eq!(cpu_permille(0, 0, u64::MAX, 0), Some(1000));
+        let cpu = |busy, idle| [busy, 0, 0, idle, 0, 0, 0, 0];
+        let previous = cpu(50, 50);
+        assert_eq!(cpu_permille(previous, cpu(61, 49)), None);
+        assert_eq!(cpu_permille(previous, cpu(49, 61)), None);
+        assert_eq!(cpu_permille(previous, cpu(48, 51)), None);
+        assert_eq!(cpu_permille(previous, previous), None);
+        assert_eq!(cpu_permille(previous, cpu(50, 60)), Some(0));
+        assert_eq!(cpu_permille(previous, cpu(60, 50)), Some(1000));
+        assert_eq!(cpu_permille(previous, cpu(54, 56)), Some(400));
+        assert_eq!(cpu_permille(cpu(0, 0), cpu(u64::MAX, 0)), Some(1000));
     }
 
     #[test]
