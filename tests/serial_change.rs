@@ -15,6 +15,7 @@ enum Stop {
     SaveConflict,
     ClosedStderr,
     ReplaceTarget,
+    InvalidUpdate,
     Burst,
     Interrupt,
 }
@@ -132,6 +133,10 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             }
             kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
         }
+        Stop::InvalidUpdate => {
+            // Leave the pipe open so EOF cannot trigger the shutdown.
+            input.write_all(br#""PRIVATE-update""#).unwrap();
+        }
         Stop::Burst => {
             // Even if the consumer keeps up until EOF, the lost event count is unknown.
             if let Err(err) = input.write_all(&b"[{},{}]\n".repeat(4096)) {
@@ -165,7 +170,10 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     }
     let code = monitor.wait().unwrap().code().unwrap();
     let mut queue_overflow = false;
-    if matches!(stop, Stop::ReplaceTarget | Stop::Burst) {
+    if matches!(
+        stop,
+        Stop::ReplaceTarget | Stop::Burst | Stop::InvalidUpdate
+    ) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         assert_eq!(payload["saved_mark_ids"], json!([1]));
         let error = payload["error"].as_str().unwrap();
@@ -176,6 +184,13 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         if matches!(stop, Stop::ReplaceTarget) {
             assert!(
                 error.contains("target") && error.contains("naberius doctor"),
+                "{error}"
+            );
+        } else if matches!(stop, Stop::InvalidUpdate) {
+            assert!(
+                error.contains("Invalid update from pw-dump at line")
+                    && error.contains("column")
+                    && error.contains("naberius doctor"),
                 "{error}"
             );
         } else {
@@ -296,6 +311,18 @@ fn stopping_after_the_window_does_not_change_its_completion_reason() {
         assert!(events.iter().any(|r| r["kind"] == "mark"));
         assert!(!events.iter().any(|r| r["kind"] == "gap"));
     }
+}
+
+#[test]
+fn invalid_update_preserves_the_mark_and_records_subscription_loss() {
+    let (code, manifest, events) = marked_window(Stop::InvalidUpdate, "10s");
+    assert_eq!(code, 1);
+    assert_eq!(manifest["stop"], "disconnected");
+    assert_eq!(manifest["gaps"], 1);
+    assert!(events.iter().any(|r| r["kind"] == "mark"));
+    let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
+    assert_eq!(gap["op"], "lost");
+    assert_eq!(gap.get("lost"), Some(&Value::Null));
 }
 
 #[test]
