@@ -657,7 +657,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         )
         .expect("writing to a String cannot fail");
     }
-    let load_note = if host_samples > 0 && !has_other_load {
+    let load_note = if has_other_load {
+        "\n\nHost peaks are omitted because the capture does not identify every load sample as host-wide. The load rows in timeline.csv show individual readings.".to_owned()
+    } else if host_samples == 0 {
+        "\n\nNo load samples were recorded in this window. CPU and memory usage are unknown."
+            .to_owned()
+    } else {
         let mut note = format!(
             "\n\nLoad samples in timeline.csv cover the whole host. CPU usage was available in {cpu_readings} of {host_samples} and memory usage in {memory_readings} of {host_samples}. The cpu_permille column uses 1000 for 100% CPU usage."
         );
@@ -685,8 +690,6 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             .expect("writing to a String cannot fail");
         }
         note
-    } else {
-        String::new()
     };
     let error_note = if let Some((alias, time, label, op)) = first_path_error {
         let ms = time as f64 / 1e6;
@@ -1189,6 +1192,7 @@ mod tests {
         let memory_peak = Some("4096 bytes at -0.000002 ms");
         for (rows, expected, highest, memory_high) in [
             (vec![mark], None, None, None),
+            (vec![other, mark], None, None, None),
             (vec![complete, other, mark], None, None, None),
             (
                 vec![memory_only, mark],
@@ -1226,6 +1230,7 @@ mod tests {
             (vec![host, equal, mark], Some((2, 2, 0)), cpu_quarter, None),
         ] {
             let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
+            let has_samples = rows.iter().any(|row| row.kind == Kind::Load);
             for row in rows {
                 writeln!(events, "{}", json!(row)).unwrap();
             }
@@ -1233,6 +1238,11 @@ mod tests {
             let report = files(root).unwrap();
             let body = &report["report.md"];
             assert_eq!(body.contains("whole host"), expected.is_some());
+            assert_eq!(body.contains("No load samples"), !has_samples);
+            assert_eq!(
+                body.contains("Host peaks are omitted"),
+                has_samples && expected.is_none()
+            );
             assert_eq!(
                 body.contains("Highest observed host CPU usage"),
                 highest.is_some()

@@ -105,6 +105,8 @@ Count only the `mark` rows in `timeline.csv`, starting at 1.
 
 These are the default settings. If the default input changed just before a connection dropped, try pinning the input in your app and repeating the call. The timeline can't tell you how long the other person heard silence.
 
+If the window contains no load samples, CPU and memory usage are unknown. If the capture does not identify every sample as PC-wide, the report skips the PC-wide summary.
+
 When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Use those times to find the samples in `timeline.csv`. The report flags a peak CPU reading if its measurement interval started before the saved window. A high reading alone cannot explain a dropout.
 
 In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If several nodes share a name, Inspector leaves that input blank. Check the `link` rows to see whether the app’s connection changed too.
