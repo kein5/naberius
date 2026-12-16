@@ -147,9 +147,18 @@ for i in {1..100}; do test -d "$overlap" && break; sleep .05; done
 test -d "$overlap"
 # Automatic selection must skip the stale socket from the killed session.
 "$bin" mark --event dropout
-for id in {2..4}; do
-  "$bin" mark --event dropout --session "$pid"
+# A failed stdout write must not hide an accepted mark or prompt a duplicate.
+for id in 2 3; do
+  flags=()
+  if (( id == 3 )); then flags=(--json); fi
+  status=0
+  "$bin" mark --event dropout --session "$pid" "${flags[@]}" >/dev/full 2>"$out/write-error" || status=$?
+  test "$status" = 1
+  error=$(<"$out/write-error")
+  [[ $error == *"Accepted mark $id."*"Saved mark $id"* ]]
+  [[ $error == *"Could not write to stdout"* ]]
 done
+"$bin" mark --event dropout --session "$pid"
 status=0
 "$bin" mark --event dropout --session "$pid" 2>"$out/rejection" || status=$?
 test "$status" = 4
