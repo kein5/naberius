@@ -563,7 +563,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     return Err(invalid_mark("Found a duplicate object_id among marks."));
                 }
                 if r.object_id == m.mark_id {
-                    mark_position = Some(mark_ids.len());
+                    mark_position = Some((mark_ids.len(), index + 2));
                 }
             }
             (Kind::Trial, op) if !matches!(op, Op::Start | Op::Stop) => {
@@ -665,7 +665,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             ),
         ));
     }
-    let Some(mark_position) = mark_position else {
+    let Some((mark_position, mark_line)) = mark_position else {
         let message = if last.is_none() {
             "events.jsonl is empty. Check that the capture was fully saved or copied."
         } else if mark_ids.is_empty() {
@@ -870,7 +870,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     if mark_ids.len() > 1 {
         write!(
             coverage,
-            "\n\nThe time reference for this window is mark {mark_position} of {} in timeline.csv.",
+            "\n\nThe time reference for this window is mark {mark_position} of {} in timeline.csv (line {mark_line}).",
             mark_ids.len()
         )
         .expect("writing to a String cannot fail");
@@ -2608,6 +2608,13 @@ mod tests {
             drop(events);
             let output = files(root).unwrap();
             let report = &output["report.md"];
+            assert!(
+                report.contains(&format!(
+                    "mark 2 of 2 in timeline.csv (line {})",
+                    before + 3
+                )),
+                "{report}"
+            );
             let first_gap = output["timeline.csv"]
                 .lines()
                 .position(|line| line.contains(",gap,"))
@@ -2998,7 +3005,7 @@ mod tests {
         }
         fs::write(root.join("events.jsonl"), rows).unwrap();
         let shared = files(root).unwrap();
-        assert!(shared["report.md"].contains("mark 2 of 3 in timeline.csv"));
+        assert!(shared["report.md"].contains("mark 2 of 3 in timeline.csv (line 3)"));
         assert!(shared.values().all(|body| !body.contains("99381")));
     }
 
