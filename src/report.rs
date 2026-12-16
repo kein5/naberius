@@ -271,6 +271,23 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     ),
                 ));
             }
+            // Drop stale references before they can allocate timeline aliases.
+            match r.kind {
+                Kind::Node => {
+                    r.from = None;
+                    r.to = None;
+                }
+                Kind::Port => r.from = None,
+                Kind::Default => {
+                    r.state = None;
+                    if matches!(r.op, Op::Snapshot | Op::Add) {
+                        r.from = None;
+                    } else if r.op == Op::Remove {
+                        r.to = None;
+                    }
+                }
+                _ => (),
+            }
         } else {
             r.from = None;
             r.to = None;
@@ -793,6 +810,52 @@ mod tests {
                 }
             }
             assert_eq!(out.exists(), invalid_field.is_none());
+        }
+    }
+
+    #[test]
+    fn graph_rows_only_share_references_used_by_the_recorded_operation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-7,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut rows = String::new();
+        for (time, kind, op, id) in [
+            (-7, Kind::Node, Op::Snapshot, 10),
+            (-6, Kind::Port, Op::Add, 11),
+            (-5, Kind::Link, Op::Add, 12),
+            (-4, Kind::Default, Op::Snapshot, 0),
+            (-3, Kind::Default, Op::Remove, 0),
+            (-2, Kind::Default, Op::Add, 0),
+            (-1, Kind::Default, Op::Change, 0),
+        ] {
+            let mut row = Record::new(time, kind, op, id);
+            row.from = Some(20);
+            row.to = Some(10);
+            row.state = Some(State::Active);
+            writeln!(rows, "{}", json!(row)).unwrap();
+        }
+        writeln!(
+            rows,
+            "{}",
+            json!(Record::new(0, Kind::Mark, Op::Dropout, 1))
+        )
+        .unwrap();
+        fs::write(root.join("events.jsonl"), rows).unwrap();
+        let shared = files(root).unwrap();
+        let mut lines = shared["timeline.csv"].lines().skip(1);
+        for expected in [
+            "node,A1,,,snapshot,,active,",
+            "port,A2,,A1,add,,active,",
+            "link,A3,A4,A1,add,,active,",
+            "default,,,A1,snapshot,,,",
+            "default,,A4,,remove,,,",
+            "default,,,A1,add,,,",
+            "default,,A4,A1,change,,,",
+        ] {
+            let line = lines.next().unwrap();
+            assert!(line.contains(expected), "{line}");
         }
     }
 
