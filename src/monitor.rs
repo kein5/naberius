@@ -501,7 +501,7 @@ fn used_memory(mut input: impl BufRead) -> Option<u64> {
     let kb = |text: &str| {
         let mut fields = text.split_whitespace();
         let value = fields.next()?.parse::<u64>().ok()?;
-        (fields.next()? == "kB").then_some(value)
+        (fields.next()? == "kB" && fields.next().is_none()).then_some(value)
     };
     let (mut total, mut available) = (None, None);
     let mut line = String::new();
@@ -951,13 +951,17 @@ mod tests {
             cpu_counters("cpu  50 0 0 45 5 0 0 1 10 0".as_bytes()),
             Some((101, 50))
         );
+        for input in [
+            "MemTotal: 100 MB\nMemAvailable: 60 kB",
+            "MemTotal: 100 kB\nMemAvailable: 60",
+            "MemTotal: 100 kB 200 kB\nMemAvailable: 60 kB",
+            "MemTotal: 100 kB\nMemAvailable: 60 kB unexpected",
+        ] {
+            assert_eq!(used_memory(input.as_bytes()), None, "{input}");
+        }
         assert_eq!(
-            used_memory("MemTotal: 100 MB\nMemAvailable: 60 kB".as_bytes()),
-            None
-        );
-        assert_eq!(
-            used_memory("MemTotal: 100 kB\nMemAvailable: 60".as_bytes()),
-            None
+            used_memory(b"MemTotal: 100 kB  \nMemAvailable: 60 kB\t".as_slice()),
+            Some(40960)
         );
     }
 
