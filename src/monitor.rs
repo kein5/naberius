@@ -600,7 +600,7 @@ fn save(
 enum MonitorLoss {
     Target,
     Subscription,
-    InvalidUpdate(BatchError),
+    UpdateError(BatchError),
     Overflow,
 }
 
@@ -608,7 +608,7 @@ impl MonitorLoss {
     fn gap(&self, time: i64) -> Record {
         let op = match self {
             Self::Overflow => Op::Overflow,
-            Self::Target | Self::Subscription | Self::InvalidUpdate(_) => Op::Lost,
+            Self::Target | Self::Subscription | Self::UpdateError(_) => Op::Lost,
         };
         // A pw-dump batch can yield zero or many events on the monitored path.
         Record::new(time, Kind::Gap, op, 0)
@@ -622,7 +622,7 @@ fn monitor_stop(loss: Option<MonitorLoss>, interrupted: bool) -> Option<(Stop, u
             MonitorLoss::Target => {
                 "The monitored target disappeared or was replaced. Run naberius doctor to select the current node".into()
             }
-            MonitorLoss::InvalidUpdate(err) => format!(
+            MonitorLoss::UpdateError(err) => format!(
                 "{}. Run naberius doctor to check the PipeWire connection", err.describe("update")
             ),
             MonitorLoss::Subscription => {
@@ -810,6 +810,7 @@ fn load_sample(
 }
 
 enum BatchError {
+    Read(io::ErrorKind),
     Invalid { line: usize, column: usize },
     Incomplete { line: usize },
 }
@@ -817,6 +818,7 @@ enum BatchError {
 impl BatchError {
     fn describe(&self, what: &str) -> String {
         match self {
+            Self::Read(kind) => format!("Could not read the {what} from pw-dump ({kind})"),
             Self::Invalid { line, column } => {
                 format!("Invalid {what} from pw-dump at line {line}, column {column}")
             }
@@ -827,7 +829,7 @@ impl BatchError {
 
 enum Batch {
     Items(Vec<Value>),
-    InvalidJson(BatchError),
+    Error(BatchError),
 }
 
 fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Batch>, overflow: &AtomicBool) {
@@ -836,18 +838,18 @@ fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Batch>, overflow: &Atomi
             Ok(items) => items,
             Err(err) => {
                 // Serde messages can quote private PipeWire values.
-                if !err.is_io() {
-                    let line = err.line();
-                    let problem = if err.is_eof() {
-                        BatchError::Incomplete { line }
-                    } else {
-                        BatchError::Invalid {
-                            line,
-                            column: err.column(),
-                        }
-                    };
-                    let _ = tx.send(Batch::InvalidJson(problem));
-                }
+                let line = err.line();
+                let problem = if let Some(kind) = err.io_error_kind() {
+                    BatchError::Read(kind)
+                } else if err.is_eof() {
+                    BatchError::Incomplete { line }
+                } else {
+                    BatchError::Invalid {
+                        line,
+                        column: err.column(),
+                    }
+                };
+                let _ = tx.send(Batch::Error(problem));
                 break;
             }
         };
@@ -883,7 +885,7 @@ fn initial_graph(
         }
         let batch = match received {
             Ok(Batch::Items(batch)) => batch,
-            Ok(Batch::InvalidJson(err)) => {
+            Ok(Batch::Error(err)) => {
                 return Err(precondition(format!(
                     "{}. Run naberius doctor to check the connection.",
                     err.describe("initial snapshot")
@@ -988,7 +990,7 @@ pub fn diagnose(
                     recorder.push(event);
                 }
             }
-            Ok(Batch::InvalidJson(err)) => loss = Some(MonitorLoss::InvalidUpdate(err)),
+            Ok(Batch::Error(err)) => loss = Some(MonitorLoss::UpdateError(err)),
             Err(mpsc::RecvTimeoutError::Disconnected) => loss = Some(MonitorLoss::Subscription),
             Err(_) => (),
         }
@@ -1056,8 +1058,13 @@ mod tests {
                 (MonitorLoss::Target, "target", Op::Lost),
                 (MonitorLoss::Subscription, "pw-dump", Op::Lost),
                 (
-                    MonitorLoss::InvalidUpdate(BatchError::Invalid { line: 8, column: 3 }),
+                    MonitorLoss::UpdateError(BatchError::Invalid { line: 8, column: 3 }),
                     "line 8, column 3",
+                    Op::Lost,
+                ),
+                (
+                    MonitorLoss::UpdateError(BatchError::Read(io::ErrorKind::BrokenPipe)),
+                    "Could not read the update from pw-dump",
                     Op::Lost,
                 ),
                 (MonitorLoss::Overflow, "queue", Op::Overflow),
@@ -1351,6 +1358,30 @@ mod tests {
         };
         assert_eq!(items, vec![json!({"id":8,"info":null})]);
         assert!(rx.recv().is_err());
+    }
+
+    #[test]
+    fn subscription_read_errors_retain_only_the_error_kind() {
+        struct FailedRead;
+        impl Read for FailedRead {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::ConnectionReset, "PRIVATE"))
+            }
+        }
+
+        let (tx, rx) = mpsc::sync_channel(1);
+        let overflow = AtomicBool::new(false);
+        read_batches(b"[".as_slice().chain(FailedRead), tx, &overflow);
+        let Err((code, message)) = initial_graph(&rx, &AtomicBool::new(false), &overflow) else {
+            panic!("accepted an unreadable snapshot");
+        };
+        assert_eq!(code, 4);
+        assert!(message.contains("initial snapshot from pw-dump"));
+        assert!(
+            message.contains(&io::ErrorKind::ConnectionReset.to_string()),
+            "{message}"
+        );
+        assert!(!message.contains("PRIVATE"));
     }
 
     #[test]
