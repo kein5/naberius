@@ -103,6 +103,17 @@ pub fn doctor(target: Option<&str>, details: &mut crate::inspector::Details) -> 
     let bytes = doctor_snapshot()?;
     let mut graph = Graph::default();
     let snapshot: Vec<Value> = serde_json::from_slice(&bytes).map_err(|err| {
+        if err.is_eof() {
+            if bytes.trim_ascii().is_empty() {
+                return failed(
+                    "pw-dump -N returned no snapshot. Check the PipeWire connection in this session.",
+                );
+            }
+            return failed(format!(
+                "Incomplete PipeWire snapshot from pw-dump -N at line {}. Check that the output ends with a complete JSON array.",
+                err.line()
+            ));
+        }
         // Serde type errors can quote private values from the snapshot.
         failed(format!(
             "Invalid PipeWire snapshot from pw-dump at line {}, column {}. Check that pw-dump -N returns a JSON array.",
