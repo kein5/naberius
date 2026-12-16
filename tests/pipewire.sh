@@ -111,6 +111,11 @@ wait "$pid" 2>/dev/null || status=$?
 test "$status" = 137
 snapshot=$("$bin" doctor --json)
 [[ $snapshot == *'"refused_session_ids":['"$pid"']'* ]]
+status=0
+reply=$("$bin" mark --event dropout --json 2>"$out/refused") || status=$?
+test "$status" = 4
+[[ $reply == *'"error":'*'refused the connection'*'naberius diagnose'*'Ready, session'* ]]
+[[ $reply != *'"result":'* && $reply != *'"available_session_ids":'* ]]
 test -S "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 check_audio_state
 

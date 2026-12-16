@@ -235,6 +235,7 @@ fn connect_session(
     details: &mut crate::inspector::Details,
 ) -> Result<UnixStream, (u8, String)> {
     let mut selected = None;
+    let mut saw_refusal = false;
     let mut ids = Vec::new();
     let mut check = |id, path: &Path, kind: io::Result<fs::FileType>| {
         // A symlink to a live socket must not count as a second session.
@@ -259,6 +260,7 @@ fn connect_session(
                         "Session {id} refused the connection. Check that naberius diagnose is running and use the ID shown after 'Ready, session'."
                     )));
                 }
+                saw_refusal = true;
                 return Ok(());
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -300,6 +302,9 @@ fn connect_session(
         Some(id) => precondition(format!(
             "Session {id} is busy. No mark was sent. Try again shortly. A later mark will have a new timestamp."
         )),
+        None if saw_refusal => precondition(
+            "No running session found. One or more session sockets refused the connection. No mark was sent. Start naberius diagnose and wait for 'Ready, session' before marking a dropout.",
+        ),
         None => missing_session(session),
     })
 }
@@ -1355,7 +1360,11 @@ mod tests {
         let connect = |id| connect_session(dir.path(), id, &mut Default::default());
         let stale = dir.path().join("1.sock");
         drop(UnixListener::bind(&stale).unwrap());
-        assert_eq!(connect(None).unwrap_err().0, 4);
+        let (code, message) = connect(None).unwrap_err();
+        assert_eq!(code, 4);
+        assert!(message.contains("refused the connection"));
+        assert!(message.contains("No mark was sent"));
+        assert!(!message.contains(dir.path().to_str().unwrap()));
 
         let live = UnixListener::bind(dir.path().join("2.sock")).unwrap();
         std::os::unix::fs::symlink("2.sock", dir.path().join("4.sock")).unwrap();
