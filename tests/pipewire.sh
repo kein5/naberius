@@ -113,7 +113,9 @@ done
 status=0
 "$bin" mark --event dropout --session "$pid" 2>"$out/rejection" || status=$?
 test "$status" = 4
-[[ $(<"$out/rejection") == *'four windows already open'* ]]
+rejection=$(<"$out/rejection")
+[[ $rejection == *'Mark rejected'*'four windows already open'* ]]
+[[ $rejection == *'Saved mark'*'new timestamp'* ]]
 kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
