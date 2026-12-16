@@ -549,7 +549,12 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
                 "The output already exists. Choose a new ZIP path with --out.",
             ));
         }
-        return Err(err.error);
+        // The outer PersistError includes both the temporary and destination paths.
+        let cause = err.error;
+        return Err(io::Error::new(
+            cause.kind(),
+            format!("Could not save the ZIP ({cause}). Choose a new file path with --out."),
+        ));
     }
     Ok(json!({"entries":entries}))
 }
@@ -1347,6 +1352,20 @@ mod tests {
         assert!(!message.contains("PRIVATE-DIR"), "{message}");
         assert!(message.contains("--out") && message.contains("existing directory"));
         assert!(!missing.exists());
+
+        #[cfg(target_os = "linux")]
+        {
+            let output_dir = root.join("PRIVATE-OUTPUT");
+            fs::create_dir(&output_dir).unwrap();
+            let long_name = output_dir.join("PRIVATE".repeat(40));
+            let message = run(root, Some(&long_name)).unwrap_err().to_string();
+            assert!(
+                message.contains("ZIP") && message.contains("--out"),
+                "{message}"
+            );
+            assert!(!message.contains("PRIVATE"), "{message}");
+            assert!(fs::read_dir(output_dir).unwrap().next().is_none());
+        }
 
         let out = root.join("report.zip");
         fs::write(&out, b"existing report").unwrap();
