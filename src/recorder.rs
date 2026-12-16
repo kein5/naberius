@@ -274,29 +274,43 @@ impl Recorder {
         self.expire(now);
         self.marks += 1;
         let requested_start = now - self.before;
-        let start = self.start.max(requested_start);
-        // A full window makes room for its mark by trimming the prefix.
-        let rows = self.baseline.len() + self.history.len() + usize::from(self.overflow.is_some());
-        let mut events = Vec::with_capacity(rows + usize::from(rows < LIMIT));
-        if let Some(mut gap) = self.overflow {
-            // The baseline can still be incomplete, but the cumulative count
-            // cannot be split across the requested boundary.
+        let mut start = self.start.max(requested_start);
+        let overflow = self.overflow.map(|mut gap| {
+            // The cumulative count cannot be split across the requested boundary.
             if gap.t_ns < requested_start {
                 gap.lost = None;
             }
             gap.t_ns = start;
+            gap
+        });
+        let rows = self.baseline.len() + self.history.len() + usize::from(overflow.is_some());
+        let mut events;
+        if rows >= LIMIT && self.history.len() > LIMIT - 2 {
+            events = Vec::with_capacity(LIMIT);
+            // The mark and leading gap leave room for only LIMIT - 2 history rows.
+            // Every snapshot would be discarded, so count them without copying or sorting.
+            let cut = self.history.len() - (LIMIT - 2);
+            start = self.history[cut].t_ns;
+            let mut gap = Record::new(start, Kind::Gap, Op::Overflow, 0);
+            gap.seq = self.history[cut - 1].seq;
+            gap.lost = loss_count(overflow.iter().chain(self.history.range(..cut)))
+                .and_then(|lost| lost.checked_add(self.baseline.len() as u64));
             events.push(gap);
+            events.extend(self.history.range(cut..));
+        } else {
+            events = Vec::with_capacity(rows + usize::from(rows < LIMIT));
+            events.extend(overflow);
+            for &r in self.baseline.values() {
+                events.push(Record {
+                    op: Op::Snapshot,
+                    t_ns: start,
+                    ..r
+                });
+            }
+            // Sequence numbers are unique, so the snapshots can be sorted in place.
+            events.sort_unstable_by_key(|r| r.seq);
+            events.extend(&self.history);
         }
-        for &r in self.baseline.values() {
-            events.push(Record {
-                op: Op::Snapshot,
-                t_ns: start,
-                ..r
-            });
-        }
-        // Sequence numbers are unique, so the snapshots can be sorted in place.
-        events.sort_unstable_by_key(|r| r.seq);
-        events.extend(&self.history);
         self.active.push(Window {
             id: self.marks,
             mark: now,
@@ -467,6 +481,37 @@ mod tests {
         assert_eq!(window.events[1023].op, Op::Snapshot);
         assert_eq!(window.events[1024].op, Op::Add);
         assert_eq!(window.events[1025].op, Op::Dropout);
+    }
+
+    #[test]
+    fn trimming_all_snapshots_preserves_the_gap_boundary_and_loss_count() {
+        for history_len in [LIMIT - 2, LIMIT - 1, LIMIT] {
+            let mut r = Recorder::new(0, 10, 0);
+            for id in (1..=3).rev() {
+                r.push(Record::new(0, Kind::Node, Op::Add, id));
+            }
+            let mut gap = Record::new(11, Kind::Gap, Op::Lost, 0);
+            gap.lost = Some(7);
+            r.push(gap);
+            for _ in 1..history_len {
+                r.push(link(12, Op::Change));
+            }
+            r.mark(13).unwrap();
+            let w = r.take(14, false).pop().unwrap();
+            let trimmed = history_len - (LIMIT - 2);
+            let first = w.events[0];
+            assert_eq!(w.events.len(), LIMIT);
+            assert_eq!(first.kind, Kind::Gap);
+            assert_eq!(first.seq, 3 + trimmed as u64);
+            assert_eq!(
+                first.lost,
+                Some(if trimmed == 0 { 3 } else { 9 + trimmed as u64 })
+            );
+            assert_eq!(first.t_ns, if trimmed == 0 { -2 } else { -1 });
+            assert_eq!(first.t_ns, w.start);
+            assert_eq!(w.events[1].seq, first.seq + 1);
+            assert_eq!(w.events.last().unwrap().kind, Kind::Mark);
+        }
     }
 
     #[test]
