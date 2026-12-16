@@ -304,9 +304,14 @@ impl Recorder {
             let dropped = self.baseline.len() - keep;
             gap.lost = loss_count(overflow.iter().chain(self.history.range(..cut)))
                 .and_then(|lost| lost.checked_add(dropped as u64));
-            if cut > 0 {
-                // No snapshots survive when even the history needs trimming.
-                gap.seq = self.history[cut - 1].seq;
+            if keep == 0 {
+                // Only the last discarded sequence is needed. The baseline is
+                // nonempty when history alone leaves room for the gap and mark.
+                gap.seq = if cut > 0 {
+                    self.history[cut - 1].seq
+                } else {
+                    self.baseline.values().map(|r| r.seq).max().unwrap()
+                };
                 events.push(gap);
             } else {
                 // Sort references by sequence, not object ID. Only copy retained states.
@@ -518,11 +523,13 @@ mod tests {
 
     #[test]
     fn trimming_all_snapshots_preserves_the_gap_boundary_and_loss_count() {
-        for history_len in [LIMIT - 2, LIMIT - 1, LIMIT] {
+        for (history_len, gap_seq) in [(LIMIT - 2, 3), (LIMIT - 1, 5), (LIMIT, 6)] {
             let mut r = Recorder::new(0, 10, 0);
             for id in (1..=3).rev() {
                 r.push(Record::new(0, Kind::Node, Op::Add, id));
             }
+            // An expired sample does not contribute a snapshot or a lost row.
+            r.push(Record::new(0, Kind::Load, Op::Sample, 0));
             let mut gap = Record::new(11, Kind::Gap, Op::Lost, 0);
             gap.lost = Some(7);
             r.push(gap);
@@ -535,14 +542,14 @@ mod tests {
             let first = w.events[0];
             assert_eq!(w.events.len(), LIMIT);
             assert_eq!(first.kind, Kind::Gap);
-            assert_eq!(first.seq, 3 + trimmed as u64);
+            assert_eq!(first.seq, gap_seq);
             assert_eq!(
                 first.lost,
                 Some(if trimmed == 0 { 3 } else { 9 + trimmed as u64 })
             );
             assert_eq!(first.t_ns, if trimmed == 0 { -2 } else { -1 });
             assert_eq!(first.t_ns, w.start);
-            assert_eq!(w.events[1].seq, first.seq + 1);
+            assert_eq!(w.events[1].seq, 5 + trimmed as u64);
             assert_eq!(w.events.last().unwrap().kind, Kind::Mark);
         }
     }
