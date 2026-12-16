@@ -1095,7 +1095,11 @@ pub fn diagnose(
             identity,
             requested,
             saved,
-        )?;
+        )
+        .map_err(|(code, cause)| match &stop {
+            Some((_, _, message)) => (code, format!("{message}. {cause}")),
+            None => (code, cause),
+        })?;
         if let Some((reason, code, message)) = stop {
             if matches!(reason, Stop::Interrupted) && saved.is_empty() {
                 crate::diagnostic(format_args!(
