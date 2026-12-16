@@ -43,9 +43,19 @@ fn mock_app_snapshot() -> tempfile::TempDir {
 }
 
 #[test]
-fn session_paths_never_fall_back_to_the_working_directory() {
+fn invalid_runtime_paths_are_reported_without_creating_session_files() {
     let root = mock_app_snapshot();
-    for runtime in ["", ".", "relative"] {
+    let invalid = tempfile::tempdir().unwrap();
+    let missing = invalid.path().join("PRIVATE-missing");
+    let file = invalid.path().join("PRIVATE-file");
+    fs::write(&file, "keep").unwrap();
+    for runtime in [
+        "".as_ref(),
+        ".".as_ref(),
+        "relative".as_ref(),
+        missing.as_path(),
+        file.as_path(),
+    ] {
         for command in ["mark --event dropout", "diagnose --target app --out cuts"] {
             let work = tempfile::tempdir().unwrap();
             fs::create_dir(work.path().join("relative")).unwrap();
@@ -64,14 +74,14 @@ fn session_paths_never_fall_back_to_the_working_directory() {
             assert!(!work.path().join("cuts").exists());
             assert_eq!(output.status.code(), Some(1));
             let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-            assert!(
-                payload["error"]
-                    .as_str()
-                    .unwrap()
-                    .contains("XDG_RUNTIME_DIR")
-            );
+            let error = payload["error"].as_str().unwrap();
+            assert!(error.contains("XDG_RUNTIME_DIR"), "{command}: {error}");
+            assert!(!error.contains("PRIVATE"));
+            assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
         }
     }
+    assert!(!missing.exists());
+    assert_eq!(fs::read_to_string(file).unwrap(), "keep");
 }
 
 #[test]
