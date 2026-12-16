@@ -30,7 +30,9 @@ fn parse_target(value: &str) -> Result<String, &'static str> {
             .strip_prefix("serial:")
             .is_some_and(|n| n.parse::<u64>().is_err())
     {
-        return Err("expected an application name or serial:NUMBER");
+        return Err(
+            "expected an application name, node name, or serial:NUMBER (for example, serial:49)",
+        );
     }
     Ok(value.to_owned())
 }
