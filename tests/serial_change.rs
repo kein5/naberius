@@ -186,7 +186,9 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         let error = payload["error"].as_str().unwrap();
         assert!(
-            error.contains("save mark 2") && error.contains("saved marks [1, 3]"),
+            error.contains("save mark 2")
+                && error.contains("new --out directory")
+                && error.contains("saved marks [1, 3]"),
             "{error}"
         );
         assert_eq!(fs::read_to_string(dir.join("cuts/2")).unwrap(), "existing");

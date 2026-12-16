@@ -523,8 +523,17 @@ fn save(
         rustix::fs::CWD,
         out.join(w.id.to_string()),
         rustix::fs::RenameFlags::NOREPLACE,
-    )?;
-    Ok(())
+    )
+    .map_err(|err| {
+        if err == rustix::io::Errno::EXIST {
+            io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the destination already exists and was left untouched. Start naberius diagnose with a new --out directory for the next capture",
+            )
+        } else {
+            err.into()
+        }
+    })
 }
 
 enum MonitorLoss {
@@ -1000,6 +1009,10 @@ mod tests {
         .unwrap_err();
         assert_eq!(code, 1);
         assert!(error.contains("Could not save mark 1"));
+        assert!(error.contains("already exists"), "{error}");
+        assert!(error.contains("left untouched"), "{error}");
+        assert!(error.contains("new --out directory"), "{error}");
+        assert!(!error.contains(out.to_str().unwrap()), "{error}");
         assert_eq!(fs::read_to_string(out.join("1")).unwrap(), "existing");
         assert_eq!(saved, [2]);
         assert!(error.contains("saved marks [2]"));
