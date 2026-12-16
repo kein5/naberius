@@ -351,10 +351,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             });
             csv_number("A", number)
         };
+        // Keep the sign even for timestamps less than one millisecond before the mark.
+        let sign = if r.t_ns < 0 { "-" } else { "" };
+        let ns = r.t_ns.unsigned_abs();
         writeln!(
             timeline,
-            "{:.6},{},{},{},{},{},{},{},{},{},{},{role}",
-            r.t_ns as f64 / 1e6,
+            "{sign}{}.{:06},{},{},{},{},{},{},{},{},{},{},{role}",
+            ns / 1_000_000,
+            ns % 1_000_000,
             json!(r.kind).as_str().unwrap(),
             if matches!(r.kind, Kind::Mark | Kind::Gap | Kind::Load | Kind::Default) {
                 name(None)
@@ -628,13 +632,12 @@ mod tests {
         .unwrap();
         let shared = files(root).unwrap();
         let mut rows = shared["timeline.csv"].lines().skip(1);
-        assert!(
-            rows.next()
-                .unwrap()
-                .ends_with(",load,,,,sample,,,1000000000,250,4096,")
+        assert_eq!(
+            rows.next().unwrap(),
+            "-0.000002,load,,,,sample,,,1000000000,250,4096,"
         );
-        assert!(rows.next().unwrap().ends_with(",gap,,,,overflow,2,,,,,"));
-        assert!(rows.next().unwrap().ends_with(",mark,,,,dropout,,,,,,"));
+        assert_eq!(rows.next().unwrap(), "-0.000001,gap,,,,overflow,2,,,,,");
+        assert_eq!(rows.next().unwrap(), "0.000000,mark,,,,dropout,,,,,,");
     }
 
     #[test]
