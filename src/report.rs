@@ -620,8 +620,19 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         fmt::from_fn(move |f| write!(f, "{n} {noun}{suffix}"))
     };
     let default_note = if let Some(update) = nearest_default {
-        let transition = match (update.from, update.to) {
-            (Some(from), Some(to)) if from != to => format!(
+        let transition = match (update.op, update.from, update.to) {
+            (Op::Add, _, id) | (Op::Remove, id, _) => {
+                let action = if update.op == Op::Add {
+                    "added"
+                } else {
+                    "removed"
+                };
+                let target = id
+                    .map(|id| format!(" to A{}", aliases[&(update.epoch, id)]))
+                    .unwrap_or_default();
+                format!(" The default input reference{target} was {action}.")
+            }
+            (Op::Change, Some(from), Some(to)) if from != to => format!(
                 " The default input reference changed from A{} to A{}.",
                 aliases[&(update.epoch, from)],
                 aliases[&(update.epoch, to)]
@@ -1562,6 +1573,44 @@ mod tests {
         assert!(shared["timeline.csv"].contains("-0.000002,node,A2,"));
         assert!(shared["report.md"].contains("A2 at -0.000002 ms"));
         assert!(!shared["report.md"].contains("987654"));
+    }
+
+    #[test]
+    fn default_additions_and_removals_use_only_resolved_timeline_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-2,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let node = Record::new(-2, Kind::Node, Op::Snapshot, 42);
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (op, id, expected) in [
+            (
+                Op::Add,
+                Some(874231),
+                "The default input reference to A2 was added.",
+            ),
+            (
+                Op::Remove,
+                Some(874231),
+                "The default input reference to A2 was removed.",
+            ),
+            (Op::Add, None, "The default input reference was added."),
+            (Op::Remove, None, "The default input reference was removed."),
+        ] {
+            let mut update = Record::new(-1, Kind::Default, op, 0);
+            if op == Op::Add {
+                update.to = id;
+            } else {
+                update.from = id;
+            }
+            let rows = format!("{}\n{}\n{}\n", json!(node), json!(update), json!(mark));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let shared = files(root).unwrap();
+            assert!(shared["report.md"].contains(expected), "{expected}");
+            assert!(!shared["report.md"].contains("874231"));
+            assert_eq!(shared["timeline.csv"].contains("A2"), id.is_some());
+        }
     }
 
     #[test]
