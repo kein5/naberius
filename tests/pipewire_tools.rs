@@ -154,6 +154,10 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
         (r#"echo '[{},null,{"id":8},{"type":"SECRET"}]'"#, None),
         (r#"echo '[{"id":8,"info":null}]'"#, None),
         ("echo 'SECRET'", Some("line 1, column 1")),
+        (
+            "printf '[]\n[\"SECRET'",
+            Some("Incomplete initial snapshot from pw-dump at line 2"),
+        ),
         (r#"echo '[]'; echo '"SECRET"'"#, Some("line 2, column 8")),
     ] {
         let root = mock_dump(script);

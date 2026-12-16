@@ -16,6 +16,7 @@ enum Stop {
     ClosedStderr,
     ReplaceTarget,
     InvalidUpdate,
+    TruncatedUpdate,
     Burst,
     Interrupt,
 }
@@ -138,6 +139,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
             // Leave the pipe open so EOF cannot trigger the shutdown.
             input.write_all(br#""PRIVATE-update""#).unwrap();
         }
+        Stop::TruncatedUpdate => input.write_all(br#"["PRIVATE-update"#).unwrap(),
         Stop::Burst => {
             // Even if the consumer keeps up until EOF, the lost event count is unknown.
             if let Err(err) = input.write_all(&b"[{},{}]\n".repeat(4096)) {
@@ -159,7 +161,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         }
         Stop::Interrupt => kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap(),
     }
-    let input = (!matches!(stop, Stop::Burst)).then_some(input);
+    let input = (!matches!(stop, Stop::Burst | Stop::TruncatedUpdate)).then_some(input);
     let deadline = Instant::now() + Duration::from_secs(5);
     while monitor.try_wait().unwrap().is_none() {
         if Instant::now() >= deadline {
@@ -173,7 +175,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     let mut queue_overflow = false;
     if matches!(
         stop,
-        Stop::ReplaceTarget | Stop::Burst | Stop::InvalidUpdate
+        Stop::ReplaceTarget | Stop::Burst | Stop::InvalidUpdate | Stop::TruncatedUpdate
     ) {
         let payload: Value = serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
         assert_eq!(payload["saved_mark_ids"], json!([1]));
@@ -185,6 +187,12 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         if matches!(stop, Stop::ReplaceTarget) {
             assert!(
                 error.contains("target") && error.contains("naberius doctor"),
+                "{error}"
+            );
+        } else if matches!(stop, Stop::TruncatedUpdate) {
+            assert!(
+                error.contains("Incomplete update from pw-dump at line")
+                    && error.contains("naberius doctor"),
                 "{error}"
             );
         } else if matches!(stop, Stop::InvalidUpdate) {
@@ -364,14 +372,16 @@ fn stopping_after_the_window_does_not_change_its_completion_reason() {
 
 #[test]
 fn invalid_update_preserves_the_mark_and_records_subscription_loss() {
-    let (code, manifest, events) = marked_window(Stop::InvalidUpdate, "10s");
-    assert_eq!(code, 1);
-    assert_eq!(manifest["stop"], "disconnected");
-    assert_eq!(manifest["gaps"], 1);
-    assert!(events.iter().any(|r| r["kind"] == "mark"));
-    let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
-    assert_eq!(gap["op"], "lost");
-    assert_eq!(gap.get("lost"), Some(&Value::Null));
+    for stop in [Stop::InvalidUpdate, Stop::TruncatedUpdate] {
+        let (code, manifest, events) = marked_window(stop, "10s");
+        assert_eq!(code, 1);
+        assert_eq!(manifest["stop"], "disconnected");
+        assert_eq!(manifest["gaps"], 1);
+        assert!(events.iter().any(|r| r["kind"] == "mark"));
+        let gap = events.iter().find(|r| r["kind"] == "gap").unwrap();
+        assert_eq!(gap["op"], "lost");
+        assert_eq!(gap.get("lost"), Some(&Value::Null));
+    }
 }
 
 #[test]

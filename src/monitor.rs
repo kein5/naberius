@@ -589,7 +589,7 @@ fn save(
 enum MonitorLoss {
     Target,
     Subscription,
-    InvalidUpdate { line: usize, column: usize },
+    InvalidUpdate(BatchError),
     Overflow,
 }
 
@@ -597,7 +597,7 @@ impl MonitorLoss {
     fn gap(&self, time: i64) -> Record {
         let op = match self {
             Self::Overflow => Op::Overflow,
-            Self::Target | Self::Subscription | Self::InvalidUpdate { .. } => Op::Lost,
+            Self::Target | Self::Subscription | Self::InvalidUpdate(_) => Op::Lost,
         };
         // A pw-dump batch can yield zero or many events on the monitored path.
         Record::new(time, Kind::Gap, op, 0)
@@ -611,8 +611,8 @@ fn monitor_stop(loss: Option<MonitorLoss>, interrupted: bool) -> Option<(Stop, u
             MonitorLoss::Target => {
                 "The monitored target disappeared or was replaced. Run naberius doctor to select the current node".into()
             }
-            MonitorLoss::InvalidUpdate { line, column } => format!(
-                "Invalid update from pw-dump at line {line}, column {column}. Run naberius doctor to check the PipeWire connection"
+            MonitorLoss::InvalidUpdate(err) => format!(
+                "{}. Run naberius doctor to check the PipeWire connection", err.describe("update")
             ),
             MonitorLoss::Subscription => {
                 "The pw-dump subscription ended. Run naberius doctor to check the PipeWire connection".into()
@@ -787,9 +787,25 @@ fn load_sample(
     row
 }
 
+enum BatchError {
+    Invalid { line: usize, column: usize },
+    Incomplete { line: usize },
+}
+
+impl BatchError {
+    fn describe(&self, what: &str) -> String {
+        match self {
+            Self::Invalid { line, column } => {
+                format!("Invalid {what} from pw-dump at line {line}, column {column}")
+            }
+            Self::Incomplete { line } => format!("Incomplete {what} from pw-dump at line {line}"),
+        }
+    }
+}
+
 enum Batch {
     Items(Vec<Value>),
-    InvalidJson { line: usize, column: usize },
+    InvalidJson(BatchError),
 }
 
 fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Batch>, overflow: &AtomicBool) {
@@ -799,10 +815,16 @@ fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Batch>, overflow: &Atomi
             Err(err) => {
                 // Serde messages can quote private PipeWire values.
                 if !err.is_io() {
-                    let _ = tx.send(Batch::InvalidJson {
-                        line: err.line(),
-                        column: err.column(),
-                    });
+                    let line = err.line();
+                    let problem = if err.is_eof() {
+                        BatchError::Incomplete { line }
+                    } else {
+                        BatchError::Invalid {
+                            line,
+                            column: err.column(),
+                        }
+                    };
+                    let _ = tx.send(Batch::InvalidJson(problem));
                 }
                 break;
             }
@@ -839,9 +861,10 @@ fn initial_graph(
         }
         let batch = match received {
             Ok(Batch::Items(batch)) => batch,
-            Ok(Batch::InvalidJson { line, column }) => {
+            Ok(Batch::InvalidJson(err)) => {
                 return Err(precondition(format!(
-                    "Invalid initial snapshot from pw-dump at line {line}, column {column}. Run naberius doctor to check the connection."
+                    "{}. Run naberius doctor to check the connection.",
+                    err.describe("initial snapshot")
                 )));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
@@ -943,9 +966,7 @@ pub fn diagnose(
                     recorder.push(event);
                 }
             }
-            Ok(Batch::InvalidJson { line, column }) => {
-                loss = Some(MonitorLoss::InvalidUpdate { line, column })
-            }
+            Ok(Batch::InvalidJson(err)) => loss = Some(MonitorLoss::InvalidUpdate(err)),
             Err(mpsc::RecvTimeoutError::Disconnected) => loss = Some(MonitorLoss::Subscription),
             Err(_) => (),
         }
@@ -1013,7 +1034,7 @@ mod tests {
                 (MonitorLoss::Target, "target", Op::Lost),
                 (MonitorLoss::Subscription, "pw-dump", Op::Lost),
                 (
-                    MonitorLoss::InvalidUpdate { line: 8, column: 3 },
+                    MonitorLoss::InvalidUpdate(BatchError::Invalid { line: 8, column: 3 }),
                     "line 8, column 3",
                     Op::Lost,
                 ),
