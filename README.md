@@ -117,6 +117,15 @@ In `timeline.csv`, a `default` change shows the previous input in `from` and the
 
 Inspector uses `pw-dump -m -N` to follow the visible path upstream from your target. A node can leave that path and still exist in PipeWire. Driver statistics and ownership of any remaining objects are unknown.
 
+### Check for missing observations
+
+In `manifest.json`, `gaps` counts the `gap` rows in `timeline.csv`. On each of those rows, read the two columns separately.
+
+- `op` gives the reason. `overflow` means the recorder or the notification queue ran out of room. `lost` means Inspector lost the target or the PipeWire subscription.
+- `lost` gives the number of missing events when known. A blank means the count is unknown. For example, if two gap rows show `3` and a blank, `report.md` says at least three events were lost.
+
+The time on a gap row cannot tell you how long observations were missing or whether audio cut out. If you need to measure the time between link changes, repeat the capture and check that `gaps` is zero.
+
 If Inspector loses the PipeWire subscription or the target, or if the notification queue overflows, monitoring stops. Start a new session to resume.
 
 ## Caption benchmarks
