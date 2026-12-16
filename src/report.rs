@@ -531,8 +531,18 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             },
         )
     };
+    let before_hint = if gaps == 0 && lo > m.requested_ns[0] {
+        " Start monitoring earlier to capture more history before the next mark."
+    } else {
+        ""
+    };
+    let after_hint = if gaps == 0 && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted) {
+        " On the next capture, wait for the corresponding `Saved mark` message before pressing Ctrl+C."
+    } else {
+        ""
+    };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{interval}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{interval}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
         count(removed, "link removal"),
         count(added, "addition"),
         count(gaps, "gap"),
@@ -985,6 +995,9 @@ mod tests {
             let shared = files(root).unwrap();
             let report = &shared["report.md"];
             assert!(report.contains(expected), "{expected}");
+            if gaps > 0 {
+                assert!(!report.contains("Start monitoring earlier"));
+            }
             assert_eq!(
                 report.contains("follows the default input"),
                 updates > 0 && expected == no_removal,
@@ -1389,6 +1402,7 @@ mod tests {
                 "interrupted",
                 "Recorded -1000 to 0.25 ms.",
             ),
+            ([0, 0], "interrupted", "Recorded 0 to 0 ms."),
             ([0, 0], "disconnected", "Recorded 0 to 0 ms."),
             ([-1_000_000_000, 100_000_000], "complete", ""),
             ([-1_000_000_000, 100_000_000], "interrupted", ""),
@@ -1407,6 +1421,14 @@ mod tests {
                 stop == "disconnected"
             );
             assert_eq!(report.contains("Partial window"), !expected.is_empty());
+            assert_eq!(
+                report.contains("Start monitoring earlier"),
+                actual[0] > -1_000_000_000
+            );
+            assert_eq!(
+                report.contains("Saved mark"),
+                actual[1] < 100_000_000 && stop == "interrupted"
+            );
             if !expected.is_empty() {
                 assert!(report.contains("Requested -1000 to 100 ms."));
                 assert!(report.contains(expected));
