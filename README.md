@@ -39,6 +39,8 @@ cargo build
 target/debug/naberius doctor
 ```
 
+Check the `state` of each node and link before starting a capture. `doctor` uses the same labels as the timeline (`active`, `idle`, `suspended`, and `error`). A missing or unrecognized state appears as `null`.
+
 After a forced exit, check `remnants.refused_session_ids` in the `doctor` output. It lists session sockets that refused a connection during the check. An empty list means none refused, and `remnants: null` means the check was unavailable. The check sends no marks and removes no sockets.
 
 **1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory.
