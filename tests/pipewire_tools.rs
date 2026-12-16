@@ -536,9 +536,12 @@ fn doctor_reports_only_refused_session_sockets_without_removing_them() {
         assert!(output.status.success());
         let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(payload.get("target_selection").is_none());
-        payload["result"]["remnants"].clone()
+        payload["result"].clone()
     };
-    assert_eq!(inspect()["refused_session_ids"], serde_json::json!([]));
+    assert_eq!(
+        inspect()["remnants"]["refused_session_ids"],
+        serde_json::json!([])
+    );
     assert!(!sessions.exists());
     fs::DirBuilder::new().mode(0o700).create(&sessions).unwrap();
     let _live = UnixListener::bind(sessions.join("1.sock")).unwrap();
@@ -548,12 +551,21 @@ fn doctor_reports_only_refused_session_sockets_without_removing_them() {
     symlink("2.sock", sessions.join("4.sock")).unwrap();
     fs::write(sessions.join("5.sock"), "keep").unwrap();
     assert_eq!(
-        inspect(),
+        inspect()["remnants"],
         serde_json::json!({"refused_session_ids": [2, 12]})
     );
-    assert_eq!(inspect()["refused_session_ids"], serde_json::json!([2, 12]));
+    assert_eq!(
+        inspect()["remnants"]["refused_session_ids"],
+        serde_json::json!([2, 12])
+    );
     fs::set_permissions(&sessions, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(inspect().is_null());
+    let unavailable = inspect();
+    assert!(unavailable["remnants"].is_null());
+    let error = unavailable["remnants_error"].as_str().unwrap();
+    assert!(error.contains("0700"), "{error}");
+    assert!(!error.contains(root.path().to_str().unwrap()));
+    fs::set_permissions(&sessions, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(inspect().get("remnants_error").is_none());
 }
 
 #[test]
