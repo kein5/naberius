@@ -129,6 +129,10 @@ fn run() -> io::Result<ExitCode> {
             diagnostic(format_args!(
                 "Accepted mark {id}. Wait for 'Saved mark {id}' in naberius diagnose. Do not repeat this mark."
             ));
+        } else if payload["result"]["entries"].is_array() {
+            diagnostic(format_args!(
+                "Saved redacted ZIP. Check the file specified by --out before retrying."
+            ));
         }
     })?;
     Ok(code.into())
