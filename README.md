@@ -89,7 +89,7 @@ Inspector saves a window around each mark. If you stop without marking a dropout
 
 These are the default settings. If the default input changed just before a connection dropped, try pinning the input in your app and repeating the call. The timeline can't tell you how long the other person heard silence.
 
-When all load samples cover the whole PC, `report.md` shows the highest recorded CPU reading and the first time it occurred, relative to the mark. Use that time to find the sample in `timeline.csv`. A high reading alone cannot explain a dropout.
+When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Use those times to find the samples in `timeline.csv`. A high reading alone cannot explain a dropout.
 
 In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If several nodes share a name, Inspector leaves that input blank. Check the `link` rows to see whether the app’s connection changed too.
 

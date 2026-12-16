@@ -203,6 +203,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut cpu_readings = 0;
     let mut highest_cpu = None;
     let mut memory_readings = 0;
+    let mut highest_memory = None;
     let mut has_other_load = false;
     let mut last = None;
     let mut rows = BufReader::new(open("events.jsonl")?);
@@ -319,7 +320,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                         highest_cpu = Some((cpu, r.t_ns));
                     }
                 }
-                memory_readings += usize::from(r.memory_bytes.is_some());
+                if let Some(bytes) = r.memory_bytes {
+                    memory_readings += 1;
+                    if highest_memory.is_none_or(|(best, _)| bytes > best) {
+                        highest_memory = Some((bytes, r.t_ns));
+                    }
+                }
             }
             (Kind::Load, Op::Sample) => has_other_load = true,
             (Kind::Load, _) => {
@@ -496,6 +502,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 note,
                 " Highest observed host CPU usage was {:.1}% at {:.6} ms.",
                 f64::from(cpu) / 10.0,
+                time as f64 / 1e6
+            )
+            .expect("writing to a String cannot fail");
+        }
+        if let Some((bytes, time)) = highest_memory {
+            write!(
+                note,
+                " Highest observed host memory usage was {bytes} bytes at {:.6} ms.",
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
@@ -763,35 +777,54 @@ mod tests {
             ..host
         };
         let equal = Record { t_ns: -1, ..host };
-        for (rows, expected, highest) in [
-            (vec![mark], None, None),
-            (vec![host, other, mark], None, None),
+        let higher_memory = Record {
+            memory_bytes: Some(8192),
+            ..memory_only
+        };
+        let equal_memory = Record {
+            t_ns: -1,
+            ..complete
+        };
+        let cpu_zero = Some("0.0% at -0.000002 ms");
+        let cpu_quarter = Some("25.0% at -0.000002 ms");
+        let memory_peak = Some("4096 bytes at -0.000002 ms");
+        for (rows, expected, highest, memory_high) in [
+            (vec![mark], None, None, None),
+            (vec![complete, other, mark], None, None, None),
             (
-                vec![host, mark],
-                Some((1, 1, 0)),
-                Some("25.0% at -0.000002 ms"),
+                vec![memory_only, mark],
+                Some((1, 0, 1)),
+                None,
+                Some("0 bytes at -0.000001 ms"),
             ),
-            (vec![missing, mark], Some((1, 0, 0)), None),
-            (
-                vec![complete, mark],
-                Some((1, 1, 1)),
-                Some("0.0% at -0.000002 ms"),
-            ),
+            (vec![host, mark], Some((1, 1, 0)), cpu_quarter, None),
+            (vec![missing, mark], Some((1, 0, 0)), None, None),
+            (vec![complete, mark], Some((1, 1, 1)), cpu_zero, memory_peak),
             (
                 vec![complete, memory_only, mark],
                 Some((2, 1, 2)),
-                Some("0.0% at -0.000002 ms"),
+                cpu_zero,
+                memory_peak,
+            ),
+            (
+                vec![complete, equal_memory, mark],
+                Some((2, 2, 2)),
+                cpu_zero,
+                memory_peak,
+            ),
+            (
+                vec![complete, higher_memory, mark],
+                Some((2, 1, 2)),
+                cpu_zero,
+                Some("8192 bytes at -0.000001 ms"),
             ),
             (
                 vec![host, high, mark],
                 Some((2, 2, 0)),
                 Some("87.3% at -0.000001 ms"),
+                None,
             ),
-            (
-                vec![host, equal, mark],
-                Some((2, 2, 0)),
-                Some("25.0% at -0.000002 ms"),
-            ),
+            (vec![host, equal, mark], Some((2, 2, 0)), cpu_quarter, None),
         ] {
             let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
             for row in rows {
@@ -806,6 +839,13 @@ mod tests {
                 highest.is_some()
             );
             if let Some(reading) = highest {
+                assert!(body.contains(reading), "{body}");
+            }
+            assert_eq!(
+                body.contains("Highest observed host memory usage"),
+                memory_high.is_some()
+            );
+            if let Some(reading) = memory_high {
                 assert!(body.contains(reading), "{body}");
             }
             if let Some((total, cpu, memory)) = expected {
