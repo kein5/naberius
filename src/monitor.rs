@@ -396,24 +396,25 @@ fn valid_rejection(reason: &str) -> bool {
         })
 }
 
+fn unconfirmed_mark(reason: &str) -> (u8, String) {
+    failed(format!(
+        "{reason}. The mark may have been accepted. Check for 'Saved mark' in naberius diagnose before retrying. An accepted retry creates a separate mark with a new timestamp."
+    ))
+}
+
 fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     const LIMIT: u64 = 1024;
-    let unconfirmed = |reason: &str| {
-        failed(format!(
-            "{reason}. The mark may have been accepted. Check for 'Saved mark' in naberius diagnose before retrying. An accepted retry creates a separate mark with a new timestamp."
-        ))
-    };
     let mut bytes = Vec::new();
     reader
         .take(LIMIT + 1)
         .read_to_end(&mut bytes)
         .map_err(|err| match err.kind() {
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
-                unconfirmed("Timed out waiting for the mark reply")
+                unconfirmed_mark("Timed out waiting for the mark reply")
             }
-            _ => unconfirmed(&format!("Could not read the mark reply ({err})")),
+            _ => unconfirmed_mark(&format!("Could not read the mark reply ({err})")),
         })?;
-    let invalid = || unconfirmed("Invalid mark reply from the monitoring session");
+    let invalid = || unconfirmed_mark("Invalid mark reply from the monitoring session");
     if bytes.len() > LIMIT as usize {
         return Err(invalid());
     }
@@ -435,9 +436,22 @@ pub fn mark(session: Option<u32>, details: &mut crate::inspector::Details) -> cr
         io::ErrorKind::NotFound => missing_session(session),
         _ => failed(err),
     })?;
-    let mut stream = connect_session(&dir, session, details)?;
-    stream.write_all(REQUEST).map_err(failed)?;
-    stream.shutdown(std::net::Shutdown::Write).map_err(failed)?;
+    request_mark(connect_session(&dir, session, details)?)
+}
+
+fn request_mark(mut stream: UnixStream) -> crate::Outcome {
+    // The monitor requires the entire request and EOF. Closing the stream after
+    // a failed shutdown can still deliver EOF for a complete request.
+    stream.write_all(REQUEST).map_err(|err| {
+        failed(format!(
+            "Could not write the mark request ({err}). No mark was sent. Check that naberius diagnose is still running."
+        ))
+    })?;
+    stream.shutdown(std::net::Shutdown::Write).map_err(|err| {
+        unconfirmed_mark(&format!(
+            "Could not finish sending the mark request ({err})"
+        ))
+    })?;
     read_mark_reply(MarkReplyReader {
         stream,
         deadline: Instant::now() + Duration::from_secs(3),
@@ -1065,6 +1079,32 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn closed_session_before_request_cannot_accept_a_mark() {
+        let (client, server) = UnixStream::pair().unwrap();
+        drop(server);
+        let (code, message) = request_mark(client).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(message.contains("No mark was sent"), "{message}");
+        assert!(message.contains("naberius diagnose"));
+        assert!(!message.contains("may have been accepted"));
+    }
+
+    #[test]
+    fn closed_session_after_request_leaves_acceptance_unconfirmed() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let monitor = thread::spawn(move || {
+            assert!(read_mark_request(&server, Instant::now() + Duration::from_secs(1)).unwrap());
+        });
+        let result = request_mark(client);
+        monitor.join().unwrap();
+        let (code, message) = result.unwrap_err();
+        assert_eq!(code, 1);
+        assert!(message.contains("may have been accepted"), "{message}");
+        assert!(message.contains("Saved mark"));
+        assert!(!message.contains("No mark was sent"));
     }
 
     #[test]
