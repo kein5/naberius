@@ -36,6 +36,56 @@ fn mock_dump(script: &str) -> tempfile::TempDir {
     root
 }
 
+#[test]
+fn killing_doctor_stops_an_idle_dump() {
+    use rustix::fs::{CWD, Mode, OFlags, mkfifoat, open};
+    use std::{
+        io::{ErrorKind, Read},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    // Keep a separate pipe open across exec. EOF proves pw-dump exited
+    // without needing it to write to doctor's closed stdout.
+    let root = mock_dump("exec 3>probe\nprintf x >&3\nexec /bin/sleep 5");
+    let path = root.path().join("probe");
+    mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+    let mut probe = fs::File::from(
+        open(
+            &path,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .unwrap(),
+    );
+    let mut doctor = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .current_dir(root.path())
+        .env("PATH", root.path())
+        .arg("doctor")
+        .spawn()
+        .unwrap();
+    let mut wait_for = |expected| {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match probe.read(&mut [0]) {
+                Ok(n) if n == expected => return,
+                Ok(_) => (),
+                Err(e) if e.kind() == ErrorKind::WouldBlock => (),
+                Err(e) => panic!("{e}"),
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected {expected} bytes from pw-dump probe"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait_for(1);
+    doctor.kill().unwrap();
+    doctor.wait().unwrap();
+    wait_for(0);
+}
+
 fn mock_app_snapshot() -> tempfile::TempDir {
     mock_dump(
         r#"echo '[{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"node.name":"app","object.serial":41}}}]'"#,
