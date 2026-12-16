@@ -62,13 +62,19 @@ manifest=$(unzip -p "$out/test.zip" manifest.json)
 report=$(unzip -p "$out/test.zip" report.md)
 unzip -p "$out/test.zip" timeline.csv | awk -F, -v report="$report" '
   $2=="node" { role[$3]=$12 }
+  $2=="default" {
+    defaults++
+    if ($6=="snapshot" && $4=="" && $1<0) initial=$5
+  }
   $2=="link" && $6=="remove" && $1<0 { src=$4; dst=$5; removed=$1 }
   $2=="mark" && $1==0 { marked=1 }
   $2=="link" && $6=="add" && $1>0 && $5==dst && $4!=src { switched=1; nextsrc=$4; added=$1 }
   END {
     note="The link from " src " to " dst " was removed at " removed " ms. A link from " nextsrc " to " dst " was then added at " added " ms."
-    exit !(marked && switched && role[dst]=="target" && role[src]=="upstream" &&
-           role[nextsrc]=="upstream" && index(report, note))
+    # Switching the link must not produce a default input change.
+    exit !(defaults==1 && initial!="" && initial==src && marked && switched &&
+           role[dst]=="target" && role[src]=="upstream" && role[nextsrc]=="upstream" &&
+           index(report, note))
   }'
 test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 # Keep the switched link intact across a forced exit and a fresh session.
