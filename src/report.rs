@@ -722,7 +722,20 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                         new.t_ns as f64 / 1e6
                     )
                 }
-                _ => String::new(),
+                (Some(from), Some(next), Some(to), Some(dest)) => format!(
+                    "\n\nThe removed link (A{} to A{} at {} ms) and the added link (A{} to A{} at {} ms) have different sources and destinations. These events do not establish a reconnection.",
+                    alias(from),
+                    alias(to),
+                    milliseconds(old.t_ns),
+                    alias(next),
+                    alias(dest),
+                    milliseconds(new.t_ns)
+                ),
+                _ => format!(
+                    "\n\nThe timeline records a removal at {} ms and an addition at {} ms. At least one link endpoint is unknown, so the two events cannot be matched to the same path.",
+                    milliseconds(old.t_ns),
+                    milliseconds(new.t_ns)
+                ),
             }
         }
         _ => String::new(),
@@ -1659,6 +1672,29 @@ mod tests {
             assert!(!tied.contains("was then added"));
         }
         let unknown = |r| Record { from: None, ..r };
+        let unrelated = Record {
+            to: Some(7),
+            ..other_source
+        };
+        let separate = report(&[remove, mark, unrelated]);
+        assert!(
+            separate.contains("A2 to A3 at -800.000000 ms"),
+            "{separate}"
+        );
+        assert!(separate.contains("A5 to A6 at 0.000001 ms"));
+        assert!(separate.contains("different sources and destinations"));
+        let incomplete = "At least one link endpoint is unknown";
+        for (first, second) in [
+            (unknown(remove), add),
+            (remove, Record { to: None, ..add }),
+            (unknown(remove), unknown(add)),
+        ] {
+            let body = report(&[first, mark, second]);
+            assert!(body.contains(incomplete), "{body}");
+            assert!(!body.contains("observed interval"));
+        }
+        assert!(!report(&[unknown(remove), gap, mark, add]).contains(incomplete));
+        assert!(!report(&[unknown(remove), mark, Record { epoch: 2, ..add }]).contains(incomplete));
         let early_add = Record {
             op: Op::Add,
             ..remove
@@ -1707,14 +1743,7 @@ mod tests {
                     ..other_source
                 },
             ],
-            vec![
-                remove,
-                mark,
-                Record {
-                    to: Some(7),
-                    ..other_source
-                },
-            ],
+            vec![remove, mark, unrelated],
             vec![remove, Record { t_ns: -1, ..add }, mark, other_source],
             vec![remove, gap, mark, other_destination],
             vec![remove, mark, Record { to: None, ..add }],
