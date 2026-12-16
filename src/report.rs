@@ -307,7 +307,16 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 cpu_readings += usize::from(r.cpu_permille.is_some());
                 memory_readings += usize::from(r.memory_bytes.is_some());
             }
-            (Kind::Load, _) => has_other_load = true,
+            (Kind::Load, Op::Sample) => has_other_load = true,
+            (Kind::Load, _) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "Invalid load operation in events.jsonl at line {}. Expected sample.",
+                        index + 1
+                    ),
+                ));
+            }
             (Kind::Mark, op) => {
                 let invalid_mark = |reason: &str| {
                     io::Error::new(
@@ -568,6 +577,35 @@ mod tests {
                 assert!(!message.contains("SECRET"));
                 assert!(!zip.exists());
             }
+        }
+    }
+
+    #[test]
+    fn load_rows_require_sample_operations_before_preview_or_export() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        let zip = root.join("report.zip");
+        for source in [Source::Host, Source::Registry] {
+            let row = Record {
+                source,
+                ..Record::new(-1, Kind::Load, Op::Dropout, 0)
+            };
+            fs::write(
+                root.join("events.jsonl"),
+                format!("{}\n{}\n", json!(row), json!(mark)),
+            )
+            .unwrap();
+            for out in [None, Some(zip.as_path())] {
+                let err = run(root, out).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert!(err.to_string().contains("events.jsonl at line 1"));
+                assert!(err.to_string().contains("sample"));
+            }
+            assert!(!zip.exists());
         }
     }
 
