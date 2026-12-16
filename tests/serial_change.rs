@@ -301,6 +301,10 @@ fn check_shared_archive(path: &std::path::Path, summary: &str, expected_gap: Opt
                 expected_gap.is_some()
             );
             assert_eq!(
+                body.contains("Run `naberius doctor` to check the target's current serial"),
+                expected_gap.is_some()
+            );
+            assert_eq!(
                 body.contains("The total number of lost events is unknown."),
                 expected_gap.is_some()
             );

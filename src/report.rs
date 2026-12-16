@@ -820,7 +820,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         ""
     };
     let after_hint = if matches!(m.stop, Stop::Disconnected) {
-        " Start a new monitoring session with `naberius diagnose`."
+        if gaps > 0 {
+            " Run `naberius doctor` to check the target's current serial, even if its name is unchanged. Start a new monitoring session with `naberius diagnose`."
+        } else {
+            " Start a new monitoring session with `naberius diagnose`."
+        }
     } else if gaps == 0 && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted) {
         " On the next capture, wait for the corresponding `Saved mark` message before pressing Ctrl+C."
     } else {
