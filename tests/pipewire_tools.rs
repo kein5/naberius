@@ -106,6 +106,45 @@ fn diagnose_explains_an_incomplete_initial_snapshot() {
 }
 
 #[test]
+fn doctor_requires_registry_state_before_reporting_a_connection() {
+    for data in [
+        "[]",
+        r#"[{},null,{"id":8},{"type":"SECRET"}]"#,
+        r#"[{"id":8,"type":"SECRET","info":null}]"#,
+    ] {
+        let root = mock_dump(&format!("echo '{data}'"));
+        for args in [vec!["doctor"], vec!["doctor", "--target", "app"]] {
+            let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+                .env("PATH", root.path())
+                .args(args)
+                .arg("--json")
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(4));
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            let error = payload["error"].as_str().unwrap();
+            assert!(
+                error.contains("pw-dump -N") && error.contains("snapshot"),
+                "{error}"
+            );
+            assert!(!error.contains("SECRET"));
+            assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+        }
+    }
+
+    let root = mock_dump(r#"echo '[{"id":0,"type":"PipeWire:Interface:Core"}]'"#);
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .env("PATH", root.path())
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(payload["result"]["connected"], true);
+    assert!(payload["result"]["nodes"].as_array().unwrap().is_empty());
+}
+
+#[test]
 fn doctor_reports_failed_dump_without_exposing_its_output() {
     let root = mock_dump("echo SECRET\necho PRIVATE >&2\nexit 17");
     let output = Command::new(env!("CARGO_BIN_EXE_naberius"))

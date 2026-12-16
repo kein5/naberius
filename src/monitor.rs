@@ -43,6 +43,15 @@ fn pw_dump_error(err: io::Error) -> (u8, String) {
 
 const SECOND: i64 = 1_000_000_000;
 
+fn has_registry_state(items: &[Value]) -> bool {
+    // Removals and entries without an ID or interface provide no initial state.
+    items.iter().any(|item| {
+        item["id"].is_u64()
+            && item["type"].as_str().is_some_and(|name| !name.is_empty())
+            && item.get("info") != Some(&Value::Null)
+    })
+}
+
 pub fn doctor(target: Option<&str>) -> crate::Outcome {
     let output = Command::new("pw-dump")
         .arg("-N")
@@ -55,7 +64,7 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
         )));
     }
     let mut graph = Graph::default();
-    let snapshot = serde_json::from_slice(&output.stdout).map_err(|err| {
+    let snapshot: Vec<Value> = serde_json::from_slice(&output.stdout).map_err(|err| {
         // Serde type errors can quote private values from the snapshot.
         failed(format!(
             "Invalid PipeWire snapshot from pw-dump at line {}, column {}. Check that pw-dump -N returns a JSON array.",
@@ -63,6 +72,11 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
             err.column()
         ))
     })?;
+    if !has_registry_state(&snapshot) {
+        return Err(precondition(
+            "No registry entries in the PipeWire snapshot. Run pw-dump -N in the same session to check the connection.",
+        ));
+    }
     graph.update(snapshot);
     let result = graph.doctor(target);
     if target.is_some() && !matches!(result["nodes"].as_array(), Some(nodes) if nodes.len() == 1) {
@@ -510,12 +524,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 ));
             }
         };
-        // Removals and entries without an ID or interface provide no initial state.
-        if !batch.iter().any(|item| {
-            item["id"].is_u64()
-                && item["type"].as_str().is_some_and(|name| !name.is_empty())
-                && item.get("info") != Some(&Value::Null)
-        }) {
+        if !has_registry_state(&batch) {
             continue;
         }
         graph.update(batch);
