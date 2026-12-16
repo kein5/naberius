@@ -845,10 +845,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 } else {
                     "removed"
                 };
-                let target = id
-                    .map(|id| format!(" to A{}", aliases[&(update.epoch, id)]))
-                    .unwrap_or_default();
-                format!(" The default input reference{target} was {action}.")
+                match id {
+                    Some(id) => format!(
+                        " The default input reference to A{} was {action}.",
+                        aliases[&(update.epoch, id)]
+                    ),
+                    None => format!(
+                        " The default input reference was {action}. The recording does not identify the referenced node."
+                    ),
+                }
             }
             (Op::Change, Some(from), Some(to)) if from == to => format!(
                 " The default input reference pointed to A{} both before and after this update.",
@@ -2397,6 +2402,12 @@ mod tests {
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let shared = files(root).unwrap();
             assert!(shared["report.md"].contains(expected), "{expected}");
+            assert_eq!(
+                shared["report.md"]
+                    .contains("The recording does not identify the referenced node."),
+                id.is_none(),
+                "{expected}"
+            );
             assert!(!shared["report.md"].contains("874231"));
             assert_eq!(shared["timeline.csv"].contains("A2"), id.is_some());
         }

@@ -128,6 +128,8 @@ If the window has no gaps and contains multiple link additions or multiple remov
 
 To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order. When there are multiple updates, the report counts how many appear before and after the reference mark in `timeline.csv`. It uses row order for matching timestamps and excludes snapshots. These counts describe updates to the default input reference, even if the app kept using the same device.
 
+For a `default` addition, look in `to` for the new input. For a removal, look in `from` for the previous input. If that field is blank on the update nearest the mark, `report.md` says the recording could not identify the node.
+
 In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If both columns show the same alias, the update still points to the same node. If several nodes share a name, Inspector leaves that input blank. If the nearest default input update has a blank `from` or `to` on a `change` row, `report.md` identifies the unresolved side and shows any known alias. Check the `link` rows to see whether the app’s connection changed too.
 
 Inspector uses `pw-dump -m -N` to follow the visible path upstream from your target. A node can leave that path and still exist in PipeWire. Driver statistics and ownership of any remaining objects are unknown.
