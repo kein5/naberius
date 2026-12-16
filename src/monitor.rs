@@ -1089,6 +1089,41 @@ mod tests {
     }
 
     #[test]
+    fn disconnect_at_one_window_endpoint_leaves_the_previous_window_complete() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::new(0, SECOND, SECOND);
+        recorder.mark(SECOND).unwrap();
+        recorder.mark(SECOND + 1).unwrap();
+        // The first window ended one nanosecond before the subscription was lost.
+        let t = 2 * SECOND + 1;
+        recorder.push(MonitorLoss::Subscription.gap(t));
+        let mut saved = Vec::new();
+        save_windows(
+            &mut recorder,
+            t,
+            Some(&Stop::Disconnected),
+            dir.path(),
+            None,
+            [-SECOND, SECOND],
+            &mut saved,
+        )
+        .unwrap();
+        assert_eq!(saved, [1, 2]);
+
+        for (id, stop, gaps) in [("1", "complete", 0), ("2", "disconnected", 1)] {
+            let preview = crate::report::run(&dir.path().join(id), None).unwrap();
+            let files = &preview["files"];
+            let manifest: Value =
+                serde_json::from_str(files["manifest.json"].as_str().unwrap()).unwrap();
+            assert_eq!(manifest["actual_ns"], json!([-SECOND, SECOND]));
+            assert_eq!(manifest["stop"], stop);
+            assert_eq!(manifest["gaps"], gaps);
+            let timeline = files["timeline.csv"].as_str().unwrap();
+            assert_eq!(timeline.contains("1000.000000,gap,,,,lost,"), gaps == 1);
+        }
+    }
+
+    #[test]
     fn missing_output_directory_does_not_expose_the_mark_staging_path() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("PRIVATE");
