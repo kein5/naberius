@@ -284,7 +284,20 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         let summary = String::from_utf8(output.stdout).unwrap();
         assert!(summary.starts_with("Saved redacted ZIP"), "{summary}");
         assert!(!summary.contains("PRIVATE-"));
-        check_shared_archive(&dir.join("report.zip"), &summary, expected_gap);
+        let preview = cli()
+            .args(["report", "cuts/1", "--preview", "--json"])
+            .output()
+            .unwrap();
+        assert!(preview.status.success(), "{preview:?}");
+        assert!(!String::from_utf8_lossy(&preview.stdout).contains("PRIVATE-"));
+        assert!(!String::from_utf8_lossy(&preview.stderr).contains("PRIVATE-"));
+        let preview: Value = serde_json::from_slice(&preview.stdout).unwrap();
+        check_shared_archive(
+            &dir.join("report.zip"),
+            &summary,
+            expected_gap,
+            &preview["result"]["files"],
+        );
     }
     let events: Vec<Value> = rows
         .lines()
@@ -297,9 +310,15 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     (code, manifest, events)
 }
 
-fn check_shared_archive(path: &std::path::Path, summary: &str, expected_gap: Option<&str>) {
+fn check_shared_archive(
+    path: &std::path::Path,
+    summary: &str,
+    expected_gap: Option<&str>,
+    preview: &Value,
+) {
     let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
     assert_eq!(archive.len(), 3);
+    assert_eq!(preview.as_object().unwrap().len(), archive.len());
     for name in ["manifest.json", "timeline.csv", "report.md"] {
         let mut body = String::new();
         archive
@@ -307,6 +326,7 @@ fn check_shared_archive(path: &std::path::Path, summary: &str, expected_gap: Opt
             .unwrap()
             .read_to_string(&mut body)
             .unwrap();
+        assert_eq!(preview[name], body, "{name}");
         assert!(!body.contains("PRIVATE-"), "{name}");
         let entry = format!("{name} ({} bytes)", body.len());
         assert!(summary.lines().any(|line| line == entry), "{summary}");
