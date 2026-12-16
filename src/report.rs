@@ -223,6 +223,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut mark_ids = BTreeSet::new();
     let mut mark_position = None;
     let mut gaps = 0u64;
+    let mut overflow_gaps = 0u64;
     let mut nearest_gap_ns: Option<i64> = None;
     // At most 65,536 rows can contribute a u64 count each.
     let mut known_losses = 0u128;
@@ -303,6 +304,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         match (r.kind, r.op) {
             (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
+                overflow_gaps += u64::from(r.op == Op::Overflow);
                 if nearest_gap_ns.is_none_or(|t| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
                     nearest_gap_ns = Some(r.t_ns);
                 }
@@ -487,6 +489,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     }
     let link_note = match (removed, added, nearest_gap_ns, removal, addition) {
         (_, _, Some(time), _, _) => {
+            let lost_gaps = gaps - overflow_gaps;
             let total = match (unknown_loss, known_losses) {
                 (false, n) => n.to_string(),
                 (true, 0) => "unknown".to_owned(),
@@ -494,7 +497,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 (true, n) => format!("unknown. At least {n} events were lost"),
             };
             format!(
-                "\n\nThe total number of lost events is {total}. The gap row nearest the mark is at {:.6} ms in timeline.csv. Gaps prevent a reliable link interval estimate.",
+                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {:.6} ms in timeline.csv. Gaps prevent a reliable link interval estimate.",
                 time as f64 / 1e6
             )
         }
@@ -1290,6 +1293,7 @@ mod tests {
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
             assert!(report.contains("2 gaps"));
+            assert!(report.contains("Gap rows by operation (`overflow` 2, `lost` 0)"));
             assert!(report.contains(&format!("The total number of lost events is {expected}.")));
             assert_eq!(
                 report.contains("At least 42 events were lost."),
@@ -1350,6 +1354,7 @@ mod tests {
             assert_eq!(preview.is_ok(), gaps == 2);
             if let Ok(result) = preview {
                 let body = result["files"]["report.md"].as_str().unwrap();
+                assert!(body.contains("Gap rows by operation (`overflow` 1, `lost` 1)"));
                 assert!(body.contains("unknown. At least 1 event was lost."));
             }
             assert_eq!(run(root, Some(&zip)).is_ok(), gaps == 2);
@@ -1664,6 +1669,7 @@ mod tests {
                 report.contains("Monitoring was lost."),
                 stop == "disconnected"
             );
+            assert!(!report.contains("Gap rows by operation"));
             assert_eq!(report.contains("Partial window"), !expected.is_empty());
             assert_eq!(
                 report.contains("Start monitoring earlier"),
