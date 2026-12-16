@@ -115,7 +115,7 @@ fn failed_accept_stops_monitoring_and_reports_pending_save_failures() {
 }
 
 #[test]
-fn closing_before_the_mark_reply_preserves_the_request_and_the_next_mark() {
+fn closing_before_the_reply_preserves_only_complete_mark_requests() {
     let (root, mut monitor, mut peer) = idle_subscription();
     let dir = root.path();
     let snapshot = serde_json::json!([{
@@ -131,9 +131,10 @@ fn closing_before_the_mark_reply_preserves_the_request_and_the_next_mark() {
 
     // Closing the socket ends the request and leaves no reader for the reply.
     let socket = dir.join(format!("naberius/{}.sock", monitor.id()));
-    let mut client = UnixStream::connect(socket).unwrap();
-    client.write_all(b"1 dropout\n").unwrap();
-    drop(client);
+    for request in ["1 dropout", "1 dropout\n"] {
+        let mut client = UnixStream::connect(&socket).unwrap();
+        client.write_all(request.as_bytes()).unwrap();
+    }
     let next = cli()
         .env("XDG_RUNTIME_DIR", dir)
         .args(["mark", "--event", "dropout", "--json"])
