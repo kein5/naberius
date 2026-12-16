@@ -303,7 +303,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed = 0;
     let mut added = 0;
     let mut default_updates = 0;
-    let mut nearest_default: Option<Record> = None;
+    let mut nearest_default: Option<(Record, usize)> = None;
     let mut first_path_error = None;
     let mut tracked_object = None;
     let mut active_after_error = None;
@@ -482,9 +482,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 // Keep the earlier observation when both are equally close to the mark.
                 if nearest_default
                     .as_ref()
-                    .is_none_or(|prev| r.t_ns.unsigned_abs() < prev.t_ns.unsigned_abs())
+                    .is_none_or(|(prev, _)| r.t_ns.unsigned_abs() < prev.t_ns.unsigned_abs())
                 {
-                    nearest_default = Some(r);
+                    nearest_default = Some((r, index + 2));
                 }
             }
             (Kind::Load, Op::Sample) if r.interval_ns.is_some_and(|ns| ns <= 0) => {
@@ -811,7 +811,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let suffix = if n == 1 { "" } else { "s" };
         fmt::from_fn(move |f| write!(f, "{n} {noun}{suffix}"))
     };
-    let default_note = if let Some(update) = nearest_default {
+    let default_note = if let Some((update, line)) = nearest_default {
         let transition = match (update.op, update.from, update.to) {
             (Op::Add, _, id) | (Op::Remove, id, _) => {
                 let action = if update.op == Op::Add {
@@ -848,8 +848,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         };
         let updates = count(default_updates, "update");
         format!(
-            "\n\nThe timeline records {updates} to the default input reference. The recorded update nearest the mark was at {:.6} ms.{transition} Default input records alone do not establish which input the application used.",
-            update.t_ns as f64 / 1e6
+            "\n\nThe timeline records {updates} to the default input reference. The recorded update nearest the mark was at {} ms on line {line} of timeline.csv.{transition} Default input records alone do not establish which input the application used.",
+            milliseconds(update.t_ns)
         )
     } else {
         String::new()
@@ -2356,12 +2356,12 @@ mod tests {
             ..Record::new(-500_000_000, Kind::Default, Op::Change, 0)
         };
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        for (time, next, expected, switched) in [
-            (1, None, "0.000001", false),
-            (1, before.to, "0.000001", false),
-            (500_000_000, None, "-500.000000", true),
-            (500_000_000, before.to, "-500.000000", true),
-            (900_000_000, None, "-500.000000", true),
+        for (time, next, expected, line, switched) in [
+            (1, None, "0.000001", 4, false),
+            (1, before.to, "0.000001", 4, false),
+            (500_000_000, None, "-500.000000", 2, true),
+            (500_000_000, before.to, "-500.000000", 2, true),
+            (900_000_000, None, "-500.000000", 2, true),
         ] {
             let after = Record {
                 from: before.to,
@@ -2384,7 +2384,9 @@ mod tests {
             );
             assert!(!report.contains("87423"));
             assert!(
-                report.contains(&format!("nearest the mark was at {expected} ms")),
+                report.contains(&format!(
+                    "nearest the mark was at {expected} ms on line {line} of timeline.csv"
+                )),
                 "{report}"
             );
         }
