@@ -532,6 +532,26 @@ impl Session {
         socket.listener.set_nonblocking(true)?;
         Ok(socket)
     }
+
+    fn accept_mark_client(&self) -> Result<Option<UnixStream>, String> {
+        let stream = match self.listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::Interrupted
+                        | io::ErrorKind::ConnectionAborted
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(format!("Could not accept mark requests ({err})")),
+        };
+        let peer = socket_peercred(&stream)
+            .map_err(|err| format!("Could not verify mark client credentials ({err})"))?;
+        Ok((peer.uid == getuid()).then_some(stream))
+    }
 }
 
 impl Drop for Session {
@@ -1084,22 +1104,12 @@ pub fn diagnose(
             }
             return Err((code, format!("{message}; saved marks {saved:?}")));
         }
-        let stream = match socket.listener.accept() {
-            Ok((stream, _)) => stream,
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock
-                        | io::ErrorKind::Interrupted
-                        | io::ErrorKind::ConnectionAborted
-                ) =>
-            {
-                continue;
-            }
-            Err(err) => {
+        let stream = match socket.accept_mark_client() {
+            Ok(Some(stream)) => stream,
+            Ok(None) => continue,
+            Err(message) => {
                 // Release the listener before trying to save with limited descriptors.
                 drop(socket);
-                let message = format!("Could not accept mark requests ({err})");
                 return match save_windows(
                     &mut recorder,
                     t,
@@ -1114,9 +1124,6 @@ pub fn diagnose(
                 };
             }
         };
-        if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
-            continue;
-        }
         let deadline = Instant::now() + Duration::from_millis(100);
         if !read_mark_request(&stream, deadline).unwrap_or(false) {
             continue;
