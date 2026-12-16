@@ -261,6 +261,33 @@ fn doctor_requires_registry_state_before_reporting_a_connection() {
 }
 
 #[test]
+fn dump_processes_cannot_consume_the_callers_input() {
+    let root = mock_dump(
+        r#"if read -r line; then exit 1; fi
+        echo '[{"id":0,"type":"PipeWire:Interface:Core"}]'"#,
+    );
+    let input = root.path().join("input");
+    fs::write(&input, "PRIVATE\n").unwrap();
+    // A valid snapshot with no matching target ends both commands before monitoring.
+    for command in ["doctor --target app", "diagnose --target app --out cuts"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .current_dir(root.path())
+            .env("PATH", root.path())
+            .stdin(fs::File::open(&input).unwrap())
+            .args(command.split_whitespace())
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            payload["target_selection"]["connected"], true,
+            "{command}: {payload}"
+        );
+    }
+}
+
+#[test]
 fn doctor_discards_dump_stderr_at_the_source() {
     let root = mock_dump(
         r#"[ /proc/self/fd/2 -ef /dev/null ] || exit 1

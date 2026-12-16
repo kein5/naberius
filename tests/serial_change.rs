@@ -1,12 +1,14 @@
 #![cfg(target_os = "linux")]
 
+mod fixtures;
+
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{fs::PermissionsExt, process::CommandExt},
-    process::{Command, Stdio},
+    process::Stdio,
     thread,
     time::{Duration, Instant},
 };
@@ -25,11 +27,11 @@ enum Stop {
 fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path();
-    // Use a fixed stdin relay so parallel child processes cannot inherit a
+    // Use a fixed relay so parallel child processes cannot inherit a
     // writable handle to a freshly created executable (ETXTBSY).
     let tools = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/monitor");
     let cli = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_naberius"));
+        let mut cmd = fixtures::monitor_cli();
         cmd.current_dir(dir)
             .env("XDG_RUNTIME_DIR", dir)
             .env("PATH", &tools);

@@ -68,7 +68,6 @@ fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
     let mut child = Monitor(
         pw_dump_command()
             .arg("-N")
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
             .map_err(pw_dump_error)?,
@@ -606,7 +605,7 @@ fn pw_dump_command() -> Command {
     let parent = getpid();
     let mut command = Command::new("pw-dump");
     // Raw PipeWire diagnostics can include private details from the local session.
-    command.stderr(Stdio::null());
+    command.stdin(Stdio::null()).stderr(Stdio::null());
     // SAFETY: Only issue Linux syscalls and construct errors from errno in the
     // child between fork and exec. No allocation or locking is permitted here.
     unsafe {
