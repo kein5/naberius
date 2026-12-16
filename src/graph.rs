@@ -39,7 +39,7 @@ impl Graph {
 
     /// Returns whether this batch supplied registry state for startup.
     /// Tracked objects need a serial, but other interfaces such as Core do not.
-    pub fn update(&mut self, items: Vec<Value>) -> bool {
+    pub fn update(&mut self, items: impl IntoIterator<Item = Value>) -> bool {
         let mut has_registry_state = false;
         for item in items {
             let Some(id) = item["id"].as_u64() else {
@@ -1107,17 +1107,12 @@ mod tests {
     #[test]
     fn duplicate_serial_can_still_have_a_unique_application_name() {
         let mut graph = Graph::default();
-        graph.update(
-            [1, 2]
-                .into_iter()
-                .map(|id| {
-                    json!({
-                        "id":id,"type":"PipeWire:Interface:Node",
-                        "info":{"props":{"object.serial":41,"application.name":format!("app{id}")}}
-                    })
-                })
-                .collect(),
-        );
+        graph.update([1, 2].into_iter().map(|id| {
+            json!({
+                "id":id,"type":"PipeWire:Interface:Node",
+                "info":{"props":{"object.serial":41,"application.name":format!("app{id}")}}
+            })
+        }));
         let report = graph.doctor(Some("serial:41"));
         assert!(
             report["hint"]
