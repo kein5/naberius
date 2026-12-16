@@ -112,14 +112,20 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     }
 }
 
-fn read_manifest(file: fs::File) -> io::Result<Manifest> {
+fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
+    use std::io::Read;
+
     // Serde skips the bytes of ignored strings without checking their encoding.
-    let input = io::read_to_string(file).map_err(|err| {
-        if err.kind() == io::ErrorKind::InvalidData {
-            io::Error::new(err.kind(), "Invalid UTF-8 in manifest.json")
-        } else {
-            err
-        }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let input = String::from_utf8(bytes).map_err(|err| {
+        let prefix = &err.as_bytes()[..err.utf8_error().valid_up_to()];
+        let line = prefix.iter().filter(|&&b| b == b'\n').count() + 1;
+        let byte = prefix.rsplit(|&b| b == b'\n').next().unwrap().len() + 1;
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Invalid UTF-8 in manifest.json at line {line}, byte {byte}"),
+        )
     })?;
     let unsupported = || {
         io::Error::new(
@@ -1003,17 +1009,22 @@ mod tests {
             "extra":{"name":"PRIVATE-音声"}});
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
-        let mut bytes = manifest.to_string().into_bytes();
-        fs::write(&path, &bytes).unwrap();
+        let input = manifest.to_string().replace("\"PRIVATE-", "\r\n\"PRIVATE-");
+        fs::write(&path, &input).unwrap();
         assert!(!run(root, None).unwrap().to_string().contains("PRIVATE"));
-        let offset = bytes.iter().position(|b| !b.is_ascii()).unwrap();
-        bytes[offset] = 0xff;
-        fs::write(&path, bytes).unwrap();
-        for dest in [None, Some(zip.as_path())] {
-            let err = run(root, dest).unwrap_err();
-            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-            assert_eq!(err.to_string(), "Invalid UTF-8 in manifest.json");
-            assert!(!zip.exists());
+        for (offset, line, byte) in [(0, 1, 1), (input.find('声').unwrap(), 2, 13)] {
+            let mut bytes = input.as_bytes().to_vec();
+            bytes[offset] = 0xff;
+            fs::write(&path, bytes).unwrap();
+            for dest in [None, Some(zip.as_path())] {
+                let err = run(root, dest).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(
+                    err.to_string(),
+                    format!("Invalid UTF-8 in manifest.json at line {line}, byte {byte}")
+                );
+                assert!(!zip.exists());
+            }
         }
     }
 
