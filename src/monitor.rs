@@ -402,6 +402,17 @@ fn save(
     Ok(())
 }
 
+fn monitor_stop(disconnected: bool, interrupted: bool) -> Option<(Stop, u8, &'static str)> {
+    // A recorded loss takes precedence even if Ctrl+C arrives during shutdown.
+    if disconnected {
+        Some((Stop::Disconnected, 1, "monitor lost"))
+    } else if interrupted {
+        Some((Stop::Interrupted, 130, "interrupted"))
+    } else {
+        None
+    }
+}
+
 fn save_windows(
     recorder: &mut Recorder,
     t: i64,
@@ -645,35 +656,18 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             sampled = t;
             recorder.push(r);
         }
-        let stop = if disconnected {
-            Some(Stop::Disconnected)
-        } else if interrupted.load(Relaxed) {
-            Some(Stop::Interrupted)
-        } else {
-            None
-        };
+        let stop = monitor_stop(disconnected, interrupted.load(Relaxed));
         save_windows(
             &mut recorder,
             t,
-            stop.as_ref(),
+            stop.as_ref().map(|(reason, _, _)| reason),
             &out,
             identity,
             requested,
             &mut saved,
         )?;
-        if stop.is_some() {
-            let code = if interrupted.load(Relaxed) { 130 } else { 1 };
-            return Err((
-                code,
-                format!(
-                    "{}; saved marks {saved:?}",
-                    if code == 130 {
-                        "interrupted"
-                    } else {
-                        "monitor lost"
-                    }
-                ),
-            ));
+        if let Some((_, code, message)) = stop {
+            return Err((code, format!("{message}; saved marks {saved:?}")));
         }
         if let Ok((mut stream, _)) = socket.listener.accept() {
             if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
@@ -701,6 +695,21 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn monitor_exit_matches_the_reason_used_for_pending_windows() {
+        assert!(monitor_stop(false, false).is_none());
+        assert!(matches!(
+            monitor_stop(false, true),
+            Some((Stop::Interrupted, 130, "interrupted"))
+        ));
+        for interrupted in [false, true] {
+            assert!(matches!(
+                monitor_stop(true, interrupted),
+                Some((Stop::Disconnected, 1, "monitor lost"))
+            ));
+        }
+    }
 
     #[test]
     fn mark_request_timeout_covers_the_whole_message() {
