@@ -8,6 +8,13 @@ pub(crate) enum Axis {
     None,
 }
 
+fn parse_identifier(value: &str) -> Result<String, &'static str> {
+    if value.trim().is_empty() {
+        return Err("provide at least one non-whitespace character");
+    }
+    Ok(value.to_owned())
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Bench {
     /// Check the scenario, audio files and target ports (currently unavailable)
@@ -32,13 +39,13 @@ pub(crate) enum Bench {
         #[arg(long, value_parser = crate::parse_target)]
         target: String,
         /// Version of the application under test
-        #[arg(long)]
+        #[arg(long, value_parser = parse_identifier)]
         version: String,
         /// Name of the caption model under test
-        #[arg(long)]
+        #[arg(long, value_parser = parse_identifier)]
         model: String,
         /// Identifier for the application settings used in this run
-        #[arg(long)]
+        #[arg(long, value_parser = parse_identifier)]
         settings_id: String,
         /// New directory for results
         #[arg(long)]
