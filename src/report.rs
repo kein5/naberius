@@ -663,6 +663,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
         ));
     }
+    let separate_epochs = matches!((removed, added, removal, addition),
+        (1, 1, Some(old), Some(new)) if old.epoch != new.epoch);
     let link_note = match (removed, added, nearest_gap, removal, addition) {
         (_, _, Some(gap), _, _) => {
             let row_note = if gaps > 1 {
@@ -705,20 +707,25 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             write!(note, " at {} ms.", milliseconds(link.t_ns)).unwrap();
             note
         }
-        (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && new.t_ns < old.t_ns => {
+        (1, 1, None, Some(old), Some(new)) if separate_epochs => format!(
+            "\n\nThe link removal at {} ms and the addition at {} ms belong to different recording epochs. The timeline cannot establish whether they refer to the same path.",
+            milliseconds(old.t_ns),
+            milliseconds(new.t_ns)
+        ),
+        (1, 1, None, Some(old), Some(new)) if new.t_ns < old.t_ns => {
             format!(
                 "\n\nThe timeline records the link addition at {} ms before the removal at {} ms. It shows no subsequent addition in this window.",
                 milliseconds(new.t_ns),
                 milliseconds(old.t_ns)
             )
         }
-        (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && old.t_ns == new.t_ns => {
+        (1, 1, None, Some(old), Some(new)) if old.t_ns == new.t_ns => {
             format!(
                 "\n\nThe link removal and addition share the same timestamp ({} ms). The timeline cannot establish their actual order or elapsed time.",
                 milliseconds(old.t_ns)
             )
         }
-        (1, 1, None, Some(old), Some(new)) if old.epoch == new.epoch && old.t_ns < new.t_ns => {
+        (1, 1, None, Some(old), Some(new)) => {
             let alias = |id| aliases[&(old.epoch, id)];
             match (old.from, new.from, old.to, new.to) {
                 (Some(from), Some(next), Some(to), Some(dest)) if from == next && to == dest => {
@@ -937,7 +944,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else if removed > 0 {
         (
             "A change in the audio path may have interrupted the connection.",
-            "Compare the removed link endpoints with any new links and default input changes in timeline.csv.",
+            if separate_epochs {
+                "Repeat the capture in one continuous monitoring session to compare link endpoints."
+            } else {
+                "Compare the removed link endpoints with any new links and default input changes in timeline.csv."
+            },
         )
     } else {
         (
@@ -1817,6 +1828,24 @@ mod tests {
             op: Op::Remove,
             ..add
         };
+        let boundary = "different recording epochs";
+        for (first, second) in [
+            (remove, add),
+            (early_add, late_remove),
+            (unknown(remove), add),
+        ] {
+            let later = Record {
+                epoch: 874231,
+                ..second
+            };
+            let body = report(&[first, mark, later]);
+            assert!(body.contains(boundary), "{body}");
+            assert!(body.contains("one continuous monitoring session"));
+            assert!(!body.contains("874231"));
+            assert!(!body.contains("observed interval"));
+            assert!(!report(&[first, gap, mark, later]).contains(boundary));
+        }
+        assert!(!complete.contains(boundary));
         let reversed = report(&[early_add, mark, late_remove]);
         assert!(reversed.contains(
             "The timeline records the link addition at -800.000000 ms before the removal at 0.000001 ms."
