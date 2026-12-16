@@ -187,7 +187,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     // Only explicit typed fields cross the publication boundary.
     let mut manifest = json!({"schema_version":1,"requested_ns":m.requested_ns,"actual_ns":m.actual_ns,
         "stats_available":m.stats_available,"gaps":m.gaps,"stop":m.stop});
-    if let Some(reason) = m.statistics_reason {
+    if let Some(reason) = &m.statistics_reason {
         manifest["statistics_reason"] = json!(reason);
     }
     let mut aliases = BTreeMap::new();
@@ -594,8 +594,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         ""
     };
+    let stats_note = match m.statistics_reason {
+        Some(StatisticsReason::Unsupported) => {
+            "\n\nDriver statistics were unavailable because the recorder did not support collecting them."
+        }
+        None if !m.stats_available => "\n\nDriver statistics were unavailable.",
+        None => "",
+    };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{link_note}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{link_note}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}{before_hint}{after_hint}\n\n## Unknown\nCause, silence duration and what the remote listener heard.{stats_note}\n",
         count(removed, "link removal"),
         count(added, "addition"),
         count(gaps, "gap"),
@@ -1619,6 +1626,32 @@ mod tests {
                 assert!(report.contains("Requested -1000 to 100 ms."));
                 assert!(report.contains(expected));
             }
+        }
+    }
+
+    #[test]
+    fn report_explains_missing_driver_statistics_only_when_the_reason_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
+        for (available, reason) in [(false, Some("unsupported")), (false, None), (true, None)] {
+            let mut manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+                "actual_ns":[0,0],"stats_available":available,"gaps":0,"stop":"complete"});
+            if let Some(reason) = reason {
+                manifest["statistics_reason"] = json!(reason);
+            }
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let shared = files(root).unwrap();
+            let (_, unknown) = shared["report.md"].split_once("## Unknown").unwrap();
+            assert_eq!(
+                unknown.contains("Driver statistics were unavailable"),
+                !available
+            );
+            assert_eq!(
+                unknown.contains("did not support collecting them"),
+                reason.is_some()
+            );
         }
     }
 
