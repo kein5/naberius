@@ -193,14 +193,17 @@ fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, 
     }
     if ids.len() > 1 {
         ids.sort_unstable();
-        let choices = ids
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(precondition(format!(
-            "select one running session with --session (available IDs: {choices})"
-        )));
+        return Err(precondition(std::fmt::from_fn(|f| {
+            write!(
+                f,
+                "select one running session with --session (available IDs: {}",
+                ids[0]
+            )?;
+            for id in &ids[1..] {
+                write!(f, ", {id}")?;
+            }
+            f.write_str(")")
+        })));
     }
     selected.ok_or_else(|| match ids.first() {
         Some(id) => precondition(format!("Session {id} is busy. Try marking again shortly.")),
