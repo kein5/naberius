@@ -244,7 +244,8 @@ unzip -p "$out/reconnect.zip" timeline.csv | awk -F, -v report="$report" '
   $2=="link" && $6=="remove" { start=$1; src=$4; dst=$5 }
   $2=="link" && $6=="add" && $4==src && $5==dst { finish=$1 }
   END {
-    split(report, parts, "for the same endpoints was ")
+    note="For links from " src " to " dst ", the observed interval between removal and addition was "
+    split(report, parts, note)
     elapsed=parts[2]+0
     exit !(src!="" && dst!="" && finish>start && elapsed>0 &&
            sprintf("%.6f", elapsed) == sprintf("%.6f", finish-start) &&

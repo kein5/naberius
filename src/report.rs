@@ -562,15 +562,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         (1, 1, None, Some(old), Some(new))
             if old.epoch == new.epoch && old.t_ns < new.t_ns && old.to == new.to =>
         {
+            let alias = |id| aliases[&(old.epoch, id)];
             match (old.from, new.from, old.to) {
-                (Some(from), Some(next), Some(_)) if from == next => format!(
-                    "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
+                (Some(from), Some(next), Some(to)) if from == next => format!(
+                    "\n\nFor links from A{} to A{}, the observed interval between removal and addition was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
+                    alias(from),
+                    alias(to),
                     (new.t_ns - old.t_ns) as f64 / 1e6,
                     old.t_ns as f64 / 1e6,
                     new.t_ns as f64 / 1e6
                 ),
                 (Some(from), Some(next), Some(to)) => {
-                    let alias = |id| aliases[&(old.epoch, id)];
                     format!(
                         "\n\nThe link from A{} to A{} was removed. A link from A{} to A{} was then added.",
                         alias(from),
@@ -1174,6 +1176,7 @@ mod tests {
         let unknown = report(&[gap, mark]);
         assert!(unknown.contains("0 link removals, 0 additions, 1 gap."));
         assert!(!unknown.contains("At least"));
+        assert!(complete.contains("For links from A2 to A3, the observed interval"));
         assert!(complete.contains("800.000001 ms"));
         assert!(complete.contains("from -800.000000 ms to 0.000001 ms"));
         let before = report(&[remove, Record { t_ns: -1, ..add }, mark]);
