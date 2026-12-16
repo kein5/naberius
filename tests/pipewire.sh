@@ -61,6 +61,7 @@ kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
 test "$status" = 130
+diff -u <(echo 'Saved mark 1') <(grep '^Saved mark ' "$XDG_RUNTIME_DIR/completed-progress")
 grep -Fxq 'interrupted; saved marks [1]' "$XDG_RUNTIME_DIR/completed-progress"
 "$bin" report "$out/1" --redact --out "$out/test.zip"
 manifest=$(unzip -p "$out/test.zip" manifest.json)
@@ -166,6 +167,8 @@ wait "$pid" || status=$?
 test "$status" = 130
 progress=$(<"$out/progress")
 [[ $progress == "Ready, session $pid"$'\n'*"naberius mark --event dropout --session $pid"$'\n'* ]]
+# Each accepted mark gets one save notice, and rejected requests get none.
+diff -u <(printf 'Saved mark %s\n' {1..4}) <(grep '^Saved mark ' "$out/progress" | sort)
 test ! -e "$overlap/5"
 for id in {1..4}; do
   "$bin" report "$overlap/$id" --redact --out "$out/$id.zip"
