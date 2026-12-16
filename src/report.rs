@@ -311,7 +311,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut gaps_after_mark = 0u64;
     let mut overflow_before = false;
     let mut overflow_after = false;
-    let mut nearest_gap: Option<Record> = None;
+    let mut nearest_gap: Option<(Record, usize)> = None;
     // At most 65,536 rows can contribute a u64 count each.
     let mut known_losses = 0u128;
     let mut unknown_loss = false;
@@ -449,8 +449,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                         overflow_after |= r.t_ns > 0;
                     }
                 }
-                if nearest_gap.is_none_or(|gap| r.t_ns.unsigned_abs() < gap.t_ns.unsigned_abs()) {
-                    nearest_gap = Some(r);
+                if nearest_gap
+                    .is_none_or(|(gap, _)| r.t_ns.unsigned_abs() < gap.t_ns.unsigned_abs())
+                {
+                    // Line 1 is the header, then one line per event.
+                    nearest_gap = Some((r, index + 2));
                 }
                 if let Some(lost) = r.lost {
                     known_losses += u128::from(lost);
@@ -674,7 +677,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let separate_epochs = matches!((removed, added, removal, addition),
         (1, 1, Some(old), Some(new)) if old.epoch != new.epoch);
     let link_note = match (removed, added, nearest_gap, removal, addition) {
-        (_, _, Some(gap), _, _) => {
+        (_, _, Some((gap, line)), _, _) => {
             let row_note = if gaps > 1 {
                 let count = gap
                     .lost
@@ -694,7 +697,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 (true, n) => format!("unknown. At least {n} events were lost"),
             };
             format!(
-                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {} ms (`{}`) in timeline.csv.{row_note} Gaps prevent a reliable link interval estimate.",
+                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {} ms (`{}`) on line {line} of timeline.csv.{row_note} Gaps prevent a reliable link interval estimate.",
                 milliseconds(gap.t_ns),
                 json!(gap.op).as_str().unwrap()
             )
@@ -2590,7 +2593,17 @@ mod tests {
                 writeln!(events, "{}", json!(row)).unwrap();
             }
             drop(events);
-            let report = &files(root).unwrap()["report.md"];
+            let output = files(root).unwrap();
+            let report = &output["report.md"];
+            let first_gap = output["timeline.csv"]
+                .lines()
+                .position(|line| line.contains(",gap,"))
+                .unwrap()
+                + 1;
+            assert!(
+                report.contains(&format!("on line {first_gap} of timeline.csv")),
+                "{report}"
+            );
             assert!(
                 report.contains(&format!(
                     "Gap rows in timeline order ({before} before the reference mark, {} after)",
@@ -2623,6 +2636,11 @@ mod tests {
             let rows = format!("{}\n{}\n{}\n", json!(before), json!(mark), json!(after));
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
+            let line = if time < 2 { 4 } else { 2 };
+            assert!(
+                report.contains(&format!("on line {line} of timeline.csv")),
+                "{report}"
+            );
             assert!(
                 report.contains(&format!("The lost event count for that row is {nearest}.")),
                 "{report}"
