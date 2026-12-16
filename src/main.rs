@@ -15,7 +15,10 @@ use std::{
 };
 
 #[derive(Parser)]
-#[command(version, about = "Inspect audio paths and benchmark caption delivery")]
+#[command(
+    version,
+    about = "Trace PipeWire audio dropouts on Linux and export redacted reports"
+)]
 struct Cli {
     /// Print a single versioned JSON object to stdout
     #[arg(long, global = true)]

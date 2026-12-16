@@ -28,7 +28,7 @@
 Naberius follows the audio path through PipeWire, so you can check what changed on your PC when your voice cuts out. This Rust CLI doesn't modify your apps or record the conversation.
 
 > [!NOTE]
-> **Early implementation.** You can try Inspector on Linux today. The banner illustrates the design. Bench accepts commands, but caption measurements are still planned. Unavailable operations exit with status `4`.
+> **Early implementation.** Inspector can capture audio path changes on Linux and export redacted reports. Bench accepts commands, but caption measurements are still planned. Unavailable operations exit with status `4`.
 
 ## Try Inspector on Linux
 
