@@ -197,6 +197,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut link_times = None;
     let mut mark_ids = BTreeSet::new();
     let mut gaps = 0u64;
+    let mut nearest_gap_ns: Option<i64> = None;
     // At most 65,536 rows can contribute a u64 count each.
     let mut known_losses = 0u128;
     let mut unknown_loss = false;
@@ -276,6 +277,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         match (r.kind, r.op) {
             (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
+                if nearest_gap_ns.is_none_or(|t| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
+                    nearest_gap_ns = Some(r.t_ns);
+                }
                 if let Some(lost) = r.lost {
                     known_losses += u128::from(lost);
                 } else {
@@ -461,8 +465,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
         ));
     }
-    let interval = match (removed, added, gaps, link_times) {
-        (_, _, 1.., _) => {
+    let interval = match (removed, added, nearest_gap_ns, link_times) {
+        (_, _, Some(time), _) => {
             let total = match (unknown_loss, known_losses) {
                 (false, n) => n.to_string(),
                 (true, 0) => "unknown".to_owned(),
@@ -470,10 +474,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 (true, n) => format!("unknown. At least {n} events were lost"),
             };
             format!(
-                "\n\nThe total number of lost events is {total}. Gaps prevent a reliable link interval estimate."
+                "\n\nThe total number of lost events is {total}. The gap row nearest the mark is at {:.6} ms in timeline.csv. Gaps prevent a reliable link interval estimate.",
+                time as f64 / 1e6
             )
         }
-        (1, 1, 0, Some((start, end))) => format!(
+        (1, 1, None, Some((start, end))) => format!(
             "\n\nThe observed interval between link removal and addition for the same endpoints was {} ms, from {:.6} ms to {:.6} ms. This measures notification timing only.",
             (end - start) as f64 / 1e6,
             start as f64 / 1e6,
@@ -1083,6 +1088,7 @@ mod tests {
             let shared = files(root).unwrap();
             let report = &shared["report.md"];
             assert!(report.contains(expected), "{expected}");
+            assert_eq!(report.contains("gap row nearest the mark"), gaps > 0);
             if gaps > 0 {
                 assert!(!report.contains("Start monitoring earlier"));
             }
@@ -1140,6 +1146,33 @@ mod tests {
             .collect();
         assert_eq!(roles, ["role", "upstream", "target", ""]);
         assert!(shared.values().all(|body| !body.contains("98765")));
+    }
+
+    #[test]
+    fn report_locates_the_nearest_gap_row_and_prefers_earlier_ties() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
+            "actual_ns":[-1000000000,1000000000],"stats_available":false,"gaps":2,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let before = Record::new(-2, Kind::Gap, Op::Overflow, 0);
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for (time, expected) in [
+            (0, "0.000000"),
+            (1, "0.000001"),
+            (2, "-0.000002"),
+            (3, "-0.000002"),
+        ] {
+            let mut after = Record::new(time, Kind::Gap, Op::Lost, 0);
+            after.seq = 1;
+            let rows = format!("{}\n{}\n{}\n", json!(before), json!(mark), json!(after));
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let report = &files(root).unwrap()["report.md"];
+            assert!(
+                report.contains(&format!("gap row nearest the mark is at {expected} ms")),
+                "{report}"
+            );
+        }
     }
 
     #[test]
