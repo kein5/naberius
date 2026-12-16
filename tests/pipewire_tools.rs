@@ -308,3 +308,33 @@ fn failed_stdout_writes_are_io_errors() {
         );
     }
 }
+
+#[test]
+fn diagnose_explains_an_overlong_session_socket_path() {
+    let root = mock_app_snapshot();
+    let runtime = root.path().join("PRIVATE".repeat(16));
+    fs::create_dir(&runtime).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .current_dir(root.path())
+        .env("PATH", root.path())
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .args(["diagnose", "--target", "app", "--out", "cuts", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(
+        error.contains("shorter") && error.contains("XDG_RUNTIME_DIR"),
+        "{error}"
+    );
+    assert!(!error.contains("PRIVATE"));
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+    assert!(!root.path().join("cuts").exists());
+    assert!(
+        fs::read_dir(runtime.join("naberius"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}

@@ -10,7 +10,7 @@ use std::{
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt},
-        net::{UnixListener, UnixStream},
+        net::{SocketAddr, UnixListener, UnixStream},
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -312,7 +312,14 @@ struct Session {
 
 impl Session {
     fn bind(path: PathBuf) -> io::Result<Self> {
-        let listener = UnixListener::bind(&path)?;
+        // The absolute runtime path comes from the environment and cannot contain NUL.
+        let addr = SocketAddr::from_pathname(&path).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Session socket path is too long. Use a shorter absolute XDG_RUNTIME_DIR for both diagnose and mark.",
+            )
+        })?;
+        let listener = UnixListener::bind_addr(&addr)?;
         // The listener fd and the filesystem socket have different inodes.
         let meta = path.symlink_metadata()?;
         if !meta.file_type().is_socket() {
