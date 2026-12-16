@@ -139,7 +139,7 @@ In `manifest.json`, `gaps` counts the `gap` rows in `timeline.csv`. On each of t
 - `op` gives the reason. `overflow` means the recorder or the notification queue ran out of room. `lost` means Inspector lost the target or the PipeWire subscription.
 - `lost` gives the number of missing events when known. A blank means the count is unknown. For example, if two gap rows show `3` and a blank, `report.md` says at least three events were lost.
 
-`report.md` gives the line number of the gap nearest the mark in `timeline.csv`. The header is line 1.
+`report.md` gives the line number of the gap nearest the mark in `timeline.csv`. The header is line 1. If the gap and the reference mark share a timestamp, the report tells you which row comes first in the file. This order cannot tell you when observations went missing.
 
 When there are several gaps, `report.md` counts the gap rows before and after the reference mark in `timeline.csv`. Rows with the same timestamp are counted in file order. The report also shows the lost event count for the gap row nearest the mark. If two rows are equally close, it uses the first in timeline order. An unknown count on that row stays unknown even if other rows have counts.
 

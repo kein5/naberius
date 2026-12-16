@@ -699,6 +699,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             } else {
                 String::new()
             };
+            let order_note = if gap.t_ns == 0 {
+                let side = if line < mark_line { "before" } else { "after" };
+                format!(" This row appears {side} the reference mark in the CSV.")
+            } else {
+                String::new()
+            };
             let lost_gaps = gaps - overflow_gaps;
             let total = match (unknown_loss, known_losses) {
                 (false, n) => n.to_string(),
@@ -707,7 +713,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 (true, n) => format!("unknown. At least {n} events were lost"),
             };
             format!(
-                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {} ms (`{}`) on line {line} of timeline.csv.{row_note} Gaps prevent a reliable link interval estimate.",
+                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {} ms (`{}`) on line {line} of timeline.csv.{order_note}{row_note} Gaps prevent a reliable link interval estimate.",
                 milliseconds(gap.t_ns),
                 json!(gap.op).as_str().unwrap()
             )
@@ -2679,14 +2685,15 @@ mod tests {
     fn tied_gap_rows_are_counted_relative_to_the_selected_mark() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let manifest = json!({"schema_version":1,"mark_id":2,"requested_ns":[-1000000000,0],
-            "actual_ns":[0,0],"stats_available":false,"gaps":2,"stop":"complete"});
-        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let first = Record::new(0, Kind::Mark, Op::Dropout, 1);
         let selected = Record::new(0, Kind::Mark, Op::Dropout, 2);
         let gap = Record::new(0, Kind::Gap, Op::Overflow, 0);
-        for before in 0..=2 {
-            let mut rows = vec![first, gap, gap];
+        for (gaps, before) in [(1, 0), (1, 1), (2, 0), (2, 1), (2, 2)] {
+            let manifest = json!({"schema_version":1,"mark_id":2,"requested_ns":[-1000000000,0],
+                "actual_ns":[0,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let mut rows = vec![first];
+            rows.resize(1 + gaps, gap);
             rows.insert(1 + before, selected);
             let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
             for (seq, mut row) in rows.into_iter().enumerate() {
@@ -2708,15 +2715,19 @@ mod tests {
                 .position(|line| line.contains(",gap,"))
                 .unwrap()
                 + 1;
-            assert!(
-                report.contains(&format!("on line {first_gap} of timeline.csv")),
-                "{report}"
-            );
+            let side = if before == 0 { "after" } else { "before" };
             assert!(
                 report.contains(&format!(
-                    "Gap rows in timeline order ({before} before the reference mark, {} after)",
-                    2 - before
+                    "on line {first_gap} of timeline.csv. This row appears {side} the reference mark in the CSV."
                 )),
+                "{report}"
+            );
+            assert_eq!(
+                report.contains(&format!(
+                    "Gap rows in timeline order ({before} before the reference mark, {} after)",
+                    gaps - before
+                )),
+                gaps > 1,
                 "{report}"
             );
         }
@@ -2757,6 +2768,11 @@ mod tests {
                 report.contains(&format!(
                     "gap row nearest the mark is at {expected} ms (`{op}`)"
                 )),
+                "{report}"
+            );
+            assert_eq!(
+                report.contains("the reference mark in the CSV"),
+                time == 0,
                 "{report}"
             );
         }
