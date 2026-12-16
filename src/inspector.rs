@@ -24,11 +24,12 @@ fn seconds(value: &str, min: u8, max: u8) -> Result<u8, String> {
 }
 
 pub(crate) fn parse_session(value: &str) -> Result<u32, &'static str> {
-    value
-        .parse::<u32>()
-        .ok()
-        .filter(|&id| id != 0 && value == id.to_string())
-        .ok_or("expected the numeric session ID printed by diagnose")
+    const INVALID: &str = "expected the numeric session ID printed by diagnose";
+    // u32 parsing alone also accepts leading zeros and a plus sign.
+    if !matches!(value.as_bytes().first(), Some(b'1'..=b'9')) {
+        return Err(INVALID);
+    }
+    value.parse().map_err(|_| INVALID)
 }
 
 #[derive(Subcommand)]
@@ -97,6 +98,20 @@ impl Inspector {
             Self::Mark { session, .. } => crate::monitor::mark(session),
             #[cfg(not(target_os = "linux"))]
             _ => crate::unavailable(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_session;
+
+    #[test]
+    fn session_ids_must_match_the_decimal_socket_name() {
+        assert_eq!(parse_session("1"), Ok(1));
+        assert_eq!(parse_session("4294967295"), Ok(u32::MAX));
+        for value in ["", "0", "01", "+1", "-1", " 1", "1 ", "1a", "4294967296"] {
+            assert!(parse_session(value).is_err(), "{value:?}");
         }
     }
 }
