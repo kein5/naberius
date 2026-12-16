@@ -43,18 +43,6 @@ fn pw_dump_error(err: io::Error) -> (u8, String) {
 
 const SECOND: i64 = 1_000_000_000;
 
-fn has_registry_state(items: &[Value]) -> bool {
-    // Removals and entries without an ID or interface provide no initial state.
-    items.iter().any(|item| {
-        item["id"].is_u64()
-            && item["type"]
-                .as_str()
-                .and_then(|name| name.strip_prefix("PipeWire:Interface:"))
-                .is_some_and(|interface| !interface.is_empty())
-            && item.get("info") != Some(&Value::Null)
-    })
-}
-
 pub fn doctor(target: Option<&str>) -> crate::Outcome {
     let output = Command::new("pw-dump")
         .arg("-N")
@@ -75,12 +63,11 @@ pub fn doctor(target: Option<&str>) -> crate::Outcome {
             err.column()
         ))
     })?;
-    if !has_registry_state(&snapshot) {
+    if !graph.update(snapshot) {
         return Err(precondition(
-            "No registry entries in the PipeWire snapshot. Run pw-dump -N in the same session to check the connection.",
+            "No usable registry entries in the PipeWire snapshot. Run pw-dump -N in the same session to check the connection.",
         ));
     }
-    graph.update(snapshot);
     let result = graph.doctor(target);
     if target.is_some() && !matches!(result["nodes"].as_array(), Some(nodes) if nodes.len() == 1) {
         return Err(precondition(result));
@@ -607,11 +594,9 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 ));
             }
         };
-        if !has_registry_state(&batch) {
-            continue;
+        if graph.update(batch) {
+            break;
         }
-        graph.update(batch);
-        break;
     }
     let Some(id) = graph.unique_target(&target) else {
         return Err(precondition(graph.doctor(Some(&target))));
