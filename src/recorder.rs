@@ -2,6 +2,30 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
+// Serde also accepts {"variant": null} for unit variants. Capture codes are
+// strings. Borrow unescaped codes so decoding each event needs no extra copies.
+#[derive(Deserialize)]
+struct Code<'a>(#[serde(borrow)] std::borrow::Cow<'a, str>);
+
+pub(crate) fn code<'de, D, T>(decoder: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let Code(value) = Code::deserialize(decoder)?;
+    T::deserialize(serde::de::value::StrDeserializer::new(&value))
+}
+
+pub(crate) fn optional_code<'de, D, T>(decoder: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Option::<Code>::deserialize(decoder)?
+        .map(|Code(value)| T::deserialize(serde::de::value::StrDeserializer::new(&value)))
+        .transpose()
+}
+
 pub(crate) const LIMIT: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -55,16 +79,20 @@ pub enum State {
 pub struct Record {
     pub seq: u64,
     pub t_ns: i64,
+    #[serde(deserialize_with = "code")]
     pub kind: Kind,
+    #[serde(deserialize_with = "code")]
     pub source: Source,
     pub epoch: u64,
     pub object_id: u64,
     pub generation: u64,
+    #[serde(deserialize_with = "code")]
     pub op: Op,
     pub from: Option<u64>,
     pub to: Option<u64>,
     pub trial_id: Option<u64>,
     pub lost: Option<u64>,
+    #[serde(default, deserialize_with = "optional_code")]
     pub state: Option<State>,
     pub interval_ns: Option<i64>,
     pub cpu_permille: Option<u16>,
