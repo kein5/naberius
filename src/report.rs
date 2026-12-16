@@ -406,14 +406,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         ),
         _ => String::new(),
     };
+    let count = |n: u64, noun: &'static str| {
+        let suffix = if n == 1 { "" } else { "s" };
+        fmt::from_fn(move |f| write!(f, "{n} {noun}{suffix}"))
+    };
     let default_note = if default_updates > 0 {
-        let noun = if default_updates == 1 {
-            "update"
-        } else {
-            "updates"
-        };
+        let updates = count(default_updates, "update");
         format!(
-            "\n\nThe timeline records {default_updates} {noun} to the default input reference. Default input records alone do not establish which input the application used."
+            "\n\nThe timeline records {updates} to the default input reference. Default input records alone do not establish which input the application used."
         )
     } else {
         String::new()
@@ -464,8 +464,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         )
     };
     let report = format!(
-        "# Audio path observations\n\n## Observed\n{removed} link removals, {added} additions, {} gaps. Times are relative to the mark.{interval}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
-        m.gaps
+        "# Audio path observations\n\n## Observed\n{}, {}, {}. Times are relative to the mark.{interval}{error_note}{default_note}{coverage}{stop_note}{load_note}\n\n## Possible cause\n{cause}\n\n## Next check\n{next}\n\n## Unknown\nCause, silence duration and what the remote listener heard.\n",
+        count(removed, "link removal"),
+        count(added, "addition"),
+        count(gaps, "gap"),
     );
     Ok(BTreeMap::from([
         ("manifest.json", manifest.to_string()),
@@ -710,6 +712,8 @@ mod tests {
             files(root).unwrap().remove("report.md").unwrap()
         };
         let complete = report(&[remove, mark, add]);
+        assert!(complete.contains("1 link removal, 1 addition, 0 gaps."));
+        assert!(report(&[gap, mark]).contains("0 link removals, 0 additions, 1 gap."));
         assert!(complete.contains("800.000001 ms"));
         assert!(!complete.contains("lost events"));
         let other_source = Record {
