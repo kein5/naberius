@@ -25,7 +25,7 @@ struct Cli {
 }
 
 fn is_target_name(value: &str) -> bool {
-    !value.trim().is_empty() && !value.starts_with("serial:")
+    !value.trim().is_empty() && !value.starts_with("serial:") && !value.contains('\0')
 }
 
 fn parse_target(value: &str) -> Result<String, &'static str> {
