@@ -89,13 +89,16 @@ wait "$pid" 2>/dev/null || status=$?
 test "$status" = 137
 check_audio_state
 
-"$bin" diagnose --target app --out "$out/empty" &
+"$bin" diagnose --target app --out "$out/empty" 2>"$out/empty-progress" &
 pid=$!
 for i in {1..100};do test -d "$out/empty" && break; sleep .05;done
 test -d "$out/empty"
 kill -INT "$pid"
-wait "$pid" || test "$?" = 130
+status=0
+wait "$pid" || status=$?
+test "$status" = 130
 test -z "$(ls -A "$out/empty")"
+grep -Fq 'No marks were saved. The in-memory history was discarded.' "$out/empty-progress"
 check_audio_state
 
 # Interrupt four overlapping windows while they are still collecting events.
