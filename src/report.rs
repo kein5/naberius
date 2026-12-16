@@ -689,7 +689,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let (cause, next) = if gaps > 0 {
         (
             "Missing observations may hide changes in the audio path.",
-            "Check the gap rows in timeline.csv and repeat the capture if a gap overlaps the event.",
+            "Check the gap rows in timeline.csv. They do not show how long each gap lasted. Repeat the capture to get a continuous record around the mark.",
         )
     } else if removed > 0 {
         (
@@ -719,7 +719,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         ""
     };
-    let after_hint = if gaps == 0 && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted) {
+    let after_hint = if matches!(m.stop, Stop::Disconnected) {
+        " Start a new monitoring session with `naberius diagnose`."
+    } else if gaps == 0 && hi < m.requested_ns[1] && matches!(m.stop, Stop::Interrupted) {
         " On the next capture, wait for the corresponding `Saved mark` message before pressing Ctrl+C."
     } else {
         ""
@@ -1544,6 +1546,8 @@ mod tests {
             let report = &shared["report.md"];
             assert!(report.contains(expected), "{expected}");
             assert_eq!(report.contains("gap row nearest the mark"), gaps > 0);
+            assert_eq!(report.contains("how long each gap lasted"), gaps > 0);
+            assert!(!report.contains("if a gap overlaps"));
             if gaps > 0 {
                 assert!(!report.contains("Start monitoring earlier"));
             }
@@ -2030,6 +2034,10 @@ mod tests {
             );
             assert_eq!(
                 report.contains("Monitoring was lost."),
+                stop == "disconnected"
+            );
+            assert_eq!(
+                report.contains("Start a new monitoring session"),
                 stop == "disconnected"
             );
             assert!(!report.contains("Gap rows by operation"));
