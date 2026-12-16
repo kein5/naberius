@@ -33,8 +33,10 @@ pub struct Manifest {
     pub actual_ns: [i64; 2],
     pub stats_available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "crate::recorder::optional_code")]
     pub statistics_reason: Option<StatisticsReason>,
     pub gaps: u64,
+    #[serde(deserialize_with = "crate::recorder::code")]
     pub stop: Stop,
 }
 
@@ -809,6 +811,36 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+    #[test]
+    fn capture_codes_reject_object_wrapped_variants() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete",
+            "statistics_reason":"unsupported"});
+        let mark = json!(Record::new(0, Kind::Mark, Op::Dropout, 1));
+        for field in ["stop", "statistics_reason", "kind", "op", "source", "state"] {
+            let mut header = manifest.clone();
+            let mut row = mark.clone();
+            let (value, file) = if header.get(field).is_some() {
+                (&mut header[field], "manifest.json")
+            } else {
+                (&mut row[field], "events.jsonl")
+            };
+            let code = value.as_str().unwrap_or("active");
+            *value = json!({(code):null});
+            fs::write(root.join("manifest.json"), header.to_string()).unwrap();
+            fs::write(root.join("events.jsonl"), row.to_string()).unwrap();
+            for dest in [None, Some(zip.as_path())] {
+                let err = run(root, dest).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{field}");
+                assert!(err.to_string().contains(file), "{field}: {err}");
+                assert!(!zip.exists());
+            }
+        }
+    }
+
     #[test]
     fn capture_inputs_require_named_fields_even_when_array_positions_match() {
         let dir = tempfile::tempdir().unwrap();
