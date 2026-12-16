@@ -156,6 +156,10 @@ fn report_guides_users_to_a_complete_capture_directory() {
     #[cfg(target_os = "linux")]
     {
         std::fs::remove_dir(&events).unwrap();
+        use rustix::fs::{CWD, Mode, mkfifoat};
+        mkfifoat(CWD, &events, Mode::RUSR | Mode::WUSR).unwrap();
+        check_input(".", "events.jsonl must be a regular file");
+        std::fs::remove_file(&events).unwrap();
         let _socket = std::os::unix::net::UnixListener::bind(&events).unwrap();
         check_input(".", "events.jsonl must be a regular file");
     }

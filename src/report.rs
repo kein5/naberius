@@ -102,19 +102,38 @@ fn read_manifest(file: fs::File) -> io::Result<Manifest> {
     Ok(m)
 }
 
+fn open_capture_file(path: &Path, name: &str) -> io::Result<fs::File> {
+    let not_regular = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{name} must be a regular file. Use the directory for a single saved mark (e.g. ./cuts/1)."
+            ),
+        )
+    };
+    // Avoid opening known devices and sockets in the first place.
+    if path.metadata().is_ok_and(|meta| !meta.is_file()) {
+        return Err(not_regular());
+    }
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // The entry could become a FIFO after the path check.
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    Ok(file)
+}
+
 fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let open = |name: &str| {
         let path = dir.join(name);
-        // Opening a FIFO can wait indefinitely for a writer.
-        if path.metadata().is_ok_and(|meta| !meta.is_file()) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "{name} must be a regular file. Use the directory for a single saved mark (e.g. ./cuts/1)."
-                ),
-            ));
-        }
-        fs::File::open(path).map_err(|err| {
+        open_capture_file(&path, name).map_err(|err| {
             // Opening a child of a regular file can also return NotFound on Windows.
             if err.kind() == io::ErrorKind::NotADirectory || dir.is_file() {
                 io::Error::new(
