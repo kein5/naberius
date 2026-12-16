@@ -123,6 +123,8 @@ When all load samples cover the whole PC, `report.md` shows the highest availabl
 
 If a window has multiple link additions or multiple removals and no gaps, `report.md` points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. Find the link alias in `timeline.csv` to check its endpoints.
 
+To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order.
+
 In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If both columns show the same alias, the update still points to the same node. If several nodes share a name, Inspector leaves that input blank. If the nearest default input update has a blank `from` or `to` on a `change` row, `report.md` identifies the unresolved side and shows any known alias. Check the `link` rows to see whether the app’s connection changed too.
 
 Inspector uses `pw-dump -m -N` to follow the visible path upstream from your target. A node can leave that path and still exist in PipeWire. Driver statistics and ownership of any remaining objects are unknown.
