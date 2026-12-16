@@ -904,8 +904,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             if peak_spans_mark {
                 note.push_str(" This CPU sample includes time both before and after the mark.");
             }
+            const BEFORE_WINDOW: &str = " This CPU sample includes time before the saved window.";
             if interval.is_some_and(|ns| ns > time - lo) {
-                note.push_str(" This CPU sample includes time before the saved window.");
+                note.push_str(BEFORE_WINDOW);
             }
             if let Some((reading, start, end)) = cpu_across_mark
                 && !peak_spans_mark
@@ -918,6 +919,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     milliseconds(end)
                 )
                 .unwrap();
+                if start < lo {
+                    note.push_str(BEFORE_WINDOW);
+                }
             }
         }
         if let Some((bytes, time)) = highest_memory {
@@ -1563,6 +1567,8 @@ mod tests {
             (100_000_000, Some(99_999_999), false, Some("0.000001")),
             (100_000_000, Some(100_000_000), false, Some("0.000000")),
             (100_000_000, Some(100_000_001), true, Some("-0.000001")),
+            (100_000_000, Some(600_000_000), true, Some("-500.000000")),
+            (100_000_000, Some(600_000_001), true, Some("-500.000001")),
             (
                 100_000_000,
                 Some(i64::MAX),
@@ -1609,6 +1615,11 @@ mod tests {
                 let body = &files(root).unwrap()["report.md"];
                 let show = spans && source == Source::Host && cpu.is_some();
                 assert_eq!(body.contains(extra), show, "{body}");
+                assert_eq!(
+                    body.contains("This CPU sample includes time before the saved window."),
+                    show && interval.is_some_and(|ns| ns > end + 500_000_000),
+                    "{body}"
+                );
                 if show {
                     assert!(body.contains("95.0% at -200.000000 ms"));
                     assert!(body.contains(&format!(
