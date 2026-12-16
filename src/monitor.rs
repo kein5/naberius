@@ -1676,7 +1676,7 @@ mod tests {
     fn mark_requires_an_acknowledgment_with_an_id_and_window() {
         let minimum = r#"{"mark_id":1,"requested_ns":[-1000000000,0]}"#;
         let maximum = r#"{"mark_id":1,"requested_ns":[-120000000000,60000000000]}"#;
-        for accepted in [minimum, maximum] {
+        for accepted in [minimum, maximum, &format!("{minimum:1024}")] {
             assert_eq!(
                 read_mark_reply(accepted.as_bytes()).unwrap(),
                 serde_json::from_str::<Value>(accepted).unwrap()
@@ -1696,7 +1696,7 @@ mod tests {
             r#"{"mark_id":1,"requested_ns":[-120000000001,0]}"#,
             r#"{"mark_id":1,"requested_ns":[-1000000000,60000000001]}"#,
             r#"{"mark_id":1,"requested_ns":[-1000000000,0],"error":"conflict"}"#,
-            &format!("{minimum:1024}x"),
+            &format!("{minimum:1025}"),
         ] {
             assert_eq!(
                 read_mark_reply(reply.as_bytes()).unwrap_err().0,
