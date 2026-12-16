@@ -1051,17 +1051,45 @@ pub fn diagnose(
             }
             return Err((code, format!("{message}; saved marks {saved:?}")));
         }
-        if let Ok((stream, _)) = socket.listener.accept() {
-            if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
+        let stream = match socket.listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::Interrupted
+                        | io::ErrorKind::ConnectionAborted
+                ) =>
+            {
                 continue;
             }
-            let deadline = Instant::now() + Duration::from_millis(100);
-            if !read_mark_request(&stream, deadline).unwrap_or(false) {
-                continue;
+            Err(err) => {
+                // Release the listener before trying to save with limited descriptors.
+                drop(socket);
+                let message = format!("Could not accept mark requests ({err})");
+                return match save_windows(
+                    &mut recorder,
+                    t,
+                    Some(&Stop::Interrupted),
+                    &out,
+                    identity,
+                    requested,
+                    saved,
+                ) {
+                    Ok(()) => Err(failed(format!("{message}; saved marks {saved:?}"))),
+                    Err((_, cause)) => Err(failed(format!("{message}. {cause}"))),
+                };
             }
-            let result = handle_mark(&mut recorder, now(), &out, identity, requested, saved);
-            send_mark_reply(stream, result)?;
+        };
+        if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
+            continue;
         }
+        let deadline = Instant::now() + Duration::from_millis(100);
+        if !read_mark_request(&stream, deadline).unwrap_or(false) {
+            continue;
+        }
+        let result = handle_mark(&mut recorder, now(), &out, identity, requested, saved);
+        send_mark_reply(stream, result)?;
     }
 }
 

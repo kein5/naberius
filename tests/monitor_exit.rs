@@ -61,6 +61,53 @@ fn interrupt_before_initial_snapshot_cancels_startup() {
 }
 
 #[test]
+fn failed_accept_stops_monitoring_and_reports_pending_save_failures() {
+    use rustix::process::{Resource, Rlimit, prlimit};
+    let (root, mut monitor, mut peer) = idle_subscription();
+    writeln!(
+        peer,
+        "{}",
+        serde_json::json!([{
+            "id": 8, "type": "PipeWire:Interface:Node",
+            "info": {"props": {"application.name": "app", "object.serial": 41}}
+        }])
+    )
+    .unwrap();
+    let mut stderr = BufReader::new(monitor.stderr.take().unwrap());
+    let mut message = String::new();
+    stderr.read_line(&mut message).unwrap();
+    assert!(message.starts_with("Ready,"), "{message}");
+    let mark = cli()
+        .env("XDG_RUNTIME_DIR", root.path())
+        .args(["mark", "--event", "dropout"])
+        .output()
+        .unwrap();
+    assert!(mark.status.success(), "{mark:?}");
+
+    // Deny new descriptors only in the child. Both accept and saving will fail.
+    prlimit(
+        Some(Pid::from_child(&monitor)),
+        Resource::Nofile,
+        Rlimit {
+            current: Some(3),
+            maximum: Some(3),
+        },
+    )
+    .unwrap();
+    let closed = peer.read(&mut [0]);
+    if closed.is_err() {
+        let _ = monitor.kill();
+    }
+    let status = monitor.wait().unwrap();
+    assert_eq!(closed.unwrap(), 0);
+    assert_eq!(status.code(), Some(1));
+    stderr.read_to_string(&mut message).unwrap();
+    assert!(message.contains("Could not accept"), "{message}");
+    assert!(message.contains("Could not save mark 1"), "{message}");
+    assert!(!root.path().join("cuts/1").exists());
+}
+
+#[test]
 fn closing_before_the_mark_reply_preserves_the_request_and_the_next_mark() {
     let (root, mut monitor, mut peer) = idle_subscription();
     let dir = root.path();
