@@ -1228,6 +1228,24 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_mark_replies_cannot_confirm_acceptance_or_rejection() {
+        for reply in [
+            r#"[1,[-1000000000,0]]"#,
+            r#"["PRIVATE"]"#,
+            r#"{"mark_id":1,"mark_id":2,"requested_ns":[-1000000000,0]}"#,
+            r#"{"mark_id":1,"requested_ns":[-1000000000,0],"requested_ns":[-2000000000,0]}"#,
+            r#"{"error":"PRIVATE","error":"conflicting reason"}"#,
+            r#"{"error":"PRIVATE","mark_id":1}"#,
+        ] {
+            let (code, message) = read_mark_reply(reply.as_bytes()).unwrap_err();
+            assert_eq!(code, 1);
+            assert!(message.contains("may have been accepted"));
+            assert!(message.contains("Saved mark"));
+            assert!(!message.contains("PRIVATE"));
+        }
+    }
+
+    #[test]
     fn invalid_rejection_reasons_do_not_reach_the_terminal() {
         for reason in ["マークを受け付けられませんでした", "تعذر تسجيل العلامة"]
         {
