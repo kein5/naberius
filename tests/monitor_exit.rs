@@ -2,7 +2,7 @@
 
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
-    io::{BufRead, BufReader, Read},
+    io::{BufRead, BufReader, Read, Write},
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -58,6 +58,52 @@ fn interrupt_before_initial_snapshot_cancels_startup() {
     assert_eq!(closed.unwrap(), 0);
     assert!(!root.path().join("cuts").exists());
     assert!(!root.path().join("naberius").exists());
+}
+
+#[test]
+fn closing_before_the_mark_reply_preserves_the_request_and_the_next_mark() {
+    let (root, mut monitor, mut peer) = idle_subscription();
+    let dir = root.path();
+    let snapshot = serde_json::json!([{
+        "id": 8, "type": "PipeWire:Interface:Node",
+        "info": {"props": {"application.name": "app", "object.serial": 41}}
+    }]);
+    writeln!(peer, "{snapshot}").unwrap();
+    let mut ready = String::new();
+    BufReader::new(monitor.stderr.as_mut().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert!(ready.starts_with("Ready,"), "{ready}");
+
+    // Closing the socket ends the request and leaves no reader for the reply.
+    let socket = dir.join(format!("naberius/{}.sock", monitor.id()));
+    let mut client = UnixStream::connect(socket).unwrap();
+    client.write_all(b"1 dropout\n").unwrap();
+    drop(client);
+    let next = cli()
+        .env("XDG_RUNTIME_DIR", dir)
+        .args(["mark", "--event", "dropout", "--json"])
+        .output()
+        .unwrap();
+    kill_process(Pid::from_child(&monitor), Signal::INT).unwrap();
+    assert_eq!(monitor.wait().unwrap().code(), Some(130));
+    assert!(next.status.success(), "{next:?}");
+    let reply: serde_json::Value = serde_json::from_slice(&next.stdout).unwrap();
+    assert_eq!(reply["result"]["mark_id"], 2);
+    for id in [1, 2] {
+        let path = dir.join(format!("cuts/{id}/manifest.json"));
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(manifest["mark_id"], id);
+        let events = std::fs::read_to_string(dir.join(format!("cuts/{id}/events.jsonl"))).unwrap();
+        let marks: Vec<_> = events
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|row| row["kind"] == "mark")
+            .map(|row| row["object_id"].as_u64().unwrap())
+            .collect();
+        assert_eq!(marks, [1, 2]);
+    }
 }
 
 #[test]
