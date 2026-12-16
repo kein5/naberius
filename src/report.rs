@@ -277,6 +277,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut first_path_error = None;
     let mut tracked_object = None;
     let mut active_after_error = None;
+    let mut removed_after_error = None;
     let mut removal = None;
     let mut addition = None;
     let mut mark_ids = BTreeSet::new();
@@ -561,6 +562,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             if r.kind == Kind::Gap || r.epoch != error.epoch {
                 tracked_object = None;
             } else if r.kind == error.kind && r.object_id == error.object_id {
+                if r.generation == error.generation && r.op == Op::Remove {
+                    removed_after_error = Some(r.t_ns);
+                }
                 if r.generation != error.generation || r.op != Op::Change {
                     tracked_object = None;
                 } else if r.state == Some(State::Active) {
@@ -753,6 +757,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
+        } else if let Some(time) = removed_after_error {
+            write!(
+                note,
+                " A{alias} left the monitored path at {} ms before any active state was observed after the error.",
+                milliseconds(time)
+            )
+            .expect("writing to a String cannot fail");
         }
         note
     } else {
@@ -774,6 +785,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "No link removal was recorded in this window. The cause remains unknown.",
             if active_after_error.is_some() {
                 "Compare the error and active rows in timeline.csv with the mark. An active state alone cannot confirm that audio resumed."
+            } else if removed_after_error.is_some() {
+                "Compare the node's removal with the mark in timeline.csv. A node can leave the monitored path while still present in PipeWire."
             } else if first_path_error.is_some() {
                 "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
             } else if !has_link {
@@ -1587,6 +1600,14 @@ mod tests {
                     },
                     None,
                 ),
+                (
+                    Record {
+                        generation: 2,
+                        op: Op::Remove,
+                        ..middle
+                    },
+                    None,
+                ),
                 (Record { epoch: 2, ..middle }, None),
                 (Record::new(-2, Kind::Gap, Op::Lost, 0), None),
             ] {
@@ -1606,6 +1627,15 @@ mod tests {
                     assert!(body.contains(&format!(
                         "The first subsequent active state for A1 was recorded at {time} ms."
                     )));
+                }
+                let removed = row.op == Op::Remove && row.generation == error.generation;
+                assert_eq!(
+                    body.contains("A1 left the monitored path at -0.000002 ms"),
+                    removed,
+                    "{row:?}"
+                );
+                if removed {
+                    assert!(!body.contains("follow the same object"));
                 }
                 assert!(!body.contains("123456"));
             }
