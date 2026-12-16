@@ -50,10 +50,32 @@ fn invalid_targets_explain_all_selector_forms() {
 }
 
 #[test]
+fn invalid_capture_windows_explain_whole_seconds_and_the_allowed_range() {
+    for (flag, value, range) in [
+        ("--before", "30", "1s to 120s"),
+        ("--before", "0s", "1s to 120s"),
+        ("--after", "1.5s", "0s to 60s"),
+        ("--after", "61s", "0s to 60s"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args([
+                "diagnose", "--target", "app", "--out", "cuts", flag, value, "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        let message = String::from_utf8(output.stderr).unwrap();
+        for hint in [flag, range, "whole seconds", "10s"] {
+            assert!(message.contains(hint), "{message}");
+        }
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(payload["error"], "Invalid arguments");
+    }
+}
+
+#[test]
 fn invalid_arguments() {
     for args in [
-        "diagnose --target test --out dest --before 0s",
-        "diagnose --target test --out dest --after 61s",
         "mark --event invalid",
         "doctor --target serial:",
         "bench preflight scenario --target serial:18446744073709551616",
