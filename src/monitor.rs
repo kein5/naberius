@@ -335,7 +335,16 @@ impl Session {
                 "Session socket path is too long. Use a shorter absolute XDG_RUNTIME_DIR for both diagnose and mark.",
             )
         })?;
-        let listener = UnixListener::bind_addr(&addr)?;
+        let listener = UnixListener::bind_addr(&addr).map_err(|err| {
+            if err.kind() == io::ErrorKind::AddrInUse {
+                io::Error::new(
+                    err.kind(),
+                    "The session socket path is already in use. Run naberius diagnose again to try a new session ID.",
+                )
+            } else {
+                err
+            }
+        })?;
         // The listener fd and the filesystem socket have different inodes.
         let meta = path.symlink_metadata()?;
         if !meta.file_type().is_socket() {
