@@ -217,7 +217,12 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     let rows = fs::read_to_string(dir.join("cuts/1/events.jsonl")).unwrap();
     assert!(!manifest.to_string().contains("PRIVATE-"));
     assert!(!rows.contains("PRIVATE-"));
-    if matches!(stop, Stop::Interrupt) {
+    let expected_gap = (manifest["stop"] == "disconnected").then_some(if queue_overflow {
+        "overflow"
+    } else {
+        "lost"
+    });
+    if matches!(stop, Stop::Interrupt | Stop::ReplaceTarget | Stop::Burst) {
         let output = cli()
             .args(["report", "cuts/1", "--redact", "--out", "report.zip"])
             .output()
@@ -226,7 +231,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         let summary = String::from_utf8(output.stdout).unwrap();
         assert!(summary.starts_with("Saved redacted ZIP"), "{summary}");
         assert!(!summary.contains("PRIVATE-"));
-        check_shared_archive(&dir.join("report.zip"), &summary);
+        check_shared_archive(&dir.join("report.zip"), &summary, expected_gap);
     }
     let events: Vec<Value> = rows
         .lines()
@@ -239,7 +244,7 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     (code, manifest, events)
 }
 
-fn check_shared_archive(path: &std::path::Path, summary: &str) {
+fn check_shared_archive(path: &std::path::Path, summary: &str, expected_gap: Option<&str>) {
     let mut archive = zip::ZipArchive::new(fs::File::open(path).unwrap()).unwrap();
     assert_eq!(archive.len(), 3);
     for name in ["manifest.json", "timeline.csv", "report.md"] {
@@ -254,6 +259,36 @@ fn check_shared_archive(path: &std::path::Path, summary: &str) {
         assert!(summary.lines().any(|line| line == entry), "{summary}");
         if name == "timeline.csv" {
             assert!(body.lines().any(|line| line.ends_with(",target")));
+            let gaps: Vec<_> = body
+                .lines()
+                .filter_map(|line| {
+                    let mut fields = line.split(',');
+                    if fields.nth(1) != Some("gap") {
+                        return None;
+                    }
+                    let op = fields.nth(3).expect("gap operation");
+                    assert_eq!(
+                        fields.next(),
+                        Some(""),
+                        "unknown loss count must stay blank"
+                    );
+                    Some(op)
+                })
+                .collect();
+            assert_eq!(gaps, expected_gap.as_slice());
+        } else if name == "manifest.json" {
+            let shared: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(shared["stop"] == "disconnected", expected_gap.is_some());
+            assert_eq!(shared["gaps"], usize::from(expected_gap.is_some()));
+        } else {
+            assert_eq!(
+                body.contains("Monitoring was lost."),
+                expected_gap.is_some()
+            );
+            assert_eq!(
+                body.contains("The total number of lost events is unknown."),
+                expected_gap.is_some()
+            );
         }
     }
 }
