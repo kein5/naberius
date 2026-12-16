@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod fixtures;
+
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -9,7 +11,7 @@ use std::{
 };
 
 fn cli() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_naberius"));
+    let mut command = fixtures::monitor_cli();
     command
         .env(
             "PATH",
@@ -32,7 +34,7 @@ fn idle_subscription() -> (tempfile::TempDir, Child, UnixStream) {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // The fixture signals readiness over the duplex socket on its stdin.
+    // The fixture signals readiness over the duplex socket on fd 3.
     peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let mut line = String::new();
     BufReader::new(&peer).read_line(&mut line).unwrap();

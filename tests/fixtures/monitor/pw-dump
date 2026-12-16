@@ -1,2 +1,2 @@
 #!/bin/sh
-exec /bin/cat
+exec /bin/cat <&3
