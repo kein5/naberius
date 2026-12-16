@@ -134,6 +134,21 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         })
     };
     let m = read_manifest(open("manifest.json")?)?;
+    if m.mark_id == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid mark_id in manifest.json. Expected a positive mark ID.",
+        ));
+    }
+    if m.gaps >= crate::recorder::LIMIT as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Invalid gaps in manifest.json. At most {} gap rows are possible because the capture must include a mark row.",
+                crate::recorder::LIMIT - 1
+            ),
+        ));
+    }
     let [lo, hi] = m.actual_ns;
     if !crate::inspector::valid_requested_window(m.requested_ns) {
         use crate::inspector::{MAX_AFTER, MAX_BEFORE, MIN_BEFORE};
@@ -923,16 +938,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
-            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"});
+            "actual_ns":[0,0],"stats_available":false,"gaps":crate::recorder::LIMIT - 1,"stop":"complete"});
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mut rows =
             std::io::BufWriter::new(fs::File::create(root.join("events.jsonl")).unwrap());
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         writeln!(rows, "{}", json!(mark)).unwrap();
-        let mut sample = Record::new(0, Kind::Load, Op::Sample, 0);
-        for seq in 1..65_536 {
-            sample.seq = seq;
-            serde_json::to_writer(&mut rows, &sample).unwrap();
+        let mut gap = Record::new(0, Kind::Gap, Op::Lost, 0);
+        for seq in 1..crate::recorder::LIMIT as u64 {
+            gap.seq = seq;
+            serde_json::to_writer(&mut rows, &gap).unwrap();
             writeln!(rows).unwrap();
         }
         rows.flush().unwrap();
@@ -1093,6 +1108,9 @@ mod tests {
             "actual_ns":[0,0],"stats_available":false,"statistics_reason":"unsupported",
             "gaps":0,"stop":"complete"});
         for (field, value, hint) in [
+            ("mark_id", json!(0), "positive"),
+            ("gaps", json!(crate::recorder::LIMIT), "mark row"),
+            ("gaps", json!(u64::MAX), "mark row"),
             ("requested_ns", json!([0, 0]), "before"),
             ("actual_ns", json!([-1000000001, 0]), "requested_ns"),
             ("actual_ns", json!([0, 1]), "requested_ns"),
