@@ -144,17 +144,15 @@ pub struct Window {
 }
 impl Window {
     fn append(&mut self, event: Record) {
-        // Only discard history when the mark or its first successor needs room.
-        // Later overflow can replace the tail without displacing this window's mark.
-        let own_mark = |r: &Record| r.kind == Kind::Mark && r.object_id == self.id;
-        if self.events.len() >= LIMIT
-            && (own_mark(&event) || self.events.last().is_some_and(own_mark))
+        // The mark already has a reserved slot. Keep it when its first successor arrives.
+        if self.events.len() == LIMIT
+            && self
+                .events
+                .last()
+                .is_some_and(|r| r.kind == Kind::Mark && r.object_id == self.id)
         {
-            let count = self.events.len() + 2 - LIMIT;
-            let lost = loss_count(&self.events[..count]);
-            self.events.drain(..count - 1);
-            // Snapshots plus history can exceed the limit. Keep room for the incoming row.
-            self.events.shrink_to(LIMIT);
+            let lost = loss_count(&self.events[..2]);
+            self.events.remove(0);
             self.start = self.events[1].t_ns;
             let mut gap = Record::new(self.start, Kind::Gap, Op::Overflow, 0);
             gap.seq = self.events[0].seq;
@@ -284,32 +282,41 @@ impl Recorder {
             gap
         });
         let rows = self.baseline.len() + self.history.len() + usize::from(overflow.is_some());
-        let mut events;
-        if rows >= LIMIT && self.history.len() > LIMIT - 2 {
-            events = Vec::with_capacity(LIMIT);
-            // The mark and leading gap leave room for only LIMIT - 2 history rows.
-            // Every snapshot would be discarded, so count them without copying or sorting.
-            let cut = self.history.len() - (LIMIT - 2);
-            start = self.history[cut].t_ns;
-            let mut gap = Record::new(start, Kind::Gap, Op::Overflow, 0);
-            gap.seq = self.history[cut - 1].seq;
-            gap.lost = loss_count(overflow.iter().chain(self.history.range(..cut)))
-                .and_then(|lost| lost.checked_add(self.baseline.len() as u64));
-            events.push(gap);
-            events.extend(self.history.range(cut..));
-        } else {
-            events = Vec::with_capacity(rows + usize::from(rows < LIMIT));
+        let mut events = Vec::with_capacity((rows + 1).min(LIMIT));
+        let snapshot = move |r: &Record| Record {
+            op: Op::Snapshot,
+            t_ns: start,
+            ..*r
+        };
+        if rows < LIMIT {
             events.extend(overflow);
-            for &r in self.baseline.values() {
-                events.push(Record {
-                    op: Op::Snapshot,
-                    t_ns: start,
-                    ..r
-                });
-            }
-            // Sequence numbers are unique, so the snapshots can be sorted in place.
+            events.extend(self.baseline.values().map(snapshot));
             events.sort_unstable_by_key(|r| r.seq);
             events.extend(&self.history);
+        } else {
+            // Reserve one slot each for the gap and the mark.
+            let cut = self.history.len().saturating_sub(LIMIT - 2);
+            let keep = (LIMIT - 2).saturating_sub(self.history.len());
+            if keep == 0 {
+                start = self.history[cut].t_ns;
+            }
+            let mut gap = Record::new(start, Kind::Gap, Op::Overflow, 0);
+            let dropped = self.baseline.len() - keep;
+            gap.lost = loss_count(overflow.iter().chain(self.history.range(..cut)))
+                .and_then(|lost| lost.checked_add(dropped as u64));
+            if cut > 0 {
+                // No snapshots survive when even the history needs trimming.
+                gap.seq = self.history[cut - 1].seq;
+                events.push(gap);
+            } else {
+                // Sort references by sequence, not object ID. Only copy retained states.
+                let mut states: Vec<_> = self.baseline.values().collect();
+                states.sort_unstable_by_key(|r| r.seq);
+                gap.seq = states[dropped - 1].seq;
+                events.push(gap);
+                events.extend(states[dropped..].iter().copied().map(snapshot));
+            }
+            events.extend(self.history.range(cut..));
         }
         self.active.push(Window {
             id: self.marks,
@@ -481,6 +488,32 @@ mod tests {
         assert_eq!(window.events[1023].op, Op::Snapshot);
         assert_eq!(window.events[1024].op, Op::Add);
         assert_eq!(window.events[1025].op, Op::Dropout);
+    }
+
+    #[test]
+    fn partial_snapshot_trimming_keeps_the_newest_states_in_sequence_order() {
+        for prior_loss in [false, true] {
+            let mut r = Recorder::new(0, 10, 0);
+            if prior_loss {
+                r.push(link(0, Op::Add));
+            }
+            for id in (1..=LIMIT as u64).rev() {
+                r.push(Record::new(1, Kind::Node, Op::Add, id));
+            }
+            r.push(link(12, Op::Change));
+            r.mark(13).unwrap();
+            let w = r.take(14, false).pop().unwrap();
+            assert_eq!(w.events.len(), LIMIT);
+            assert_eq!(w.events.capacity(), LIMIT);
+            assert_eq!(w.events[0].lost, (!prior_loss).then_some(3));
+            assert_eq!(w.events[0].seq, 3 + u64::from(prior_loss));
+            assert_eq!(w.events[1].object_id, LIMIT as u64 - 3);
+            assert_eq!(w.events[1].t_ns, -10);
+            assert_eq!(w.events[LIMIT - 3].object_id, 1);
+            assert_eq!(w.events[LIMIT - 2].op, Op::Change);
+            assert_eq!(w.events[LIMIT - 1].op, Op::Dropout);
+            assert!(w.events.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+        }
     }
 
     #[test]
