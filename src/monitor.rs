@@ -392,6 +392,14 @@ fn save(
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(out)?;
+    let mut gaps = 0;
+    let mut writer = BufWriter::new(fs::File::create_new(temp.path().join("events.jsonl"))?);
+    for event in w.events {
+        gaps += u64::from(event.kind == Kind::Gap);
+        serde_json::to_writer(&mut writer, &event)?;
+        writeln!(writer)?;
+    }
+    writer.flush()?;
     let manifest = Manifest {
         schema_version: 1,
         mark_id: w.id,
@@ -400,19 +408,13 @@ fn save(
         actual_ns: [w.start, w.end],
         stats_available: false,
         statistics_reason: Some(StatisticsReason::Unsupported),
-        gaps: w.events.iter().filter(|r| r.kind == Kind::Gap).count() as u64,
+        gaps,
         stop,
     };
     fs::write(
         temp.path().join("manifest.json"),
         serde_json::to_vec(&manifest)?,
     )?;
-    let mut writer = BufWriter::new(fs::File::create_new(temp.path().join("events.jsonl"))?);
-    for event in w.events {
-        serde_json::to_writer(&mut writer, &event)?;
-        writeln!(writer)?;
-    }
-    writer.flush()?;
     rustix::fs::renameat_with(
         rustix::fs::CWD,
         temp.path(),
@@ -758,6 +760,31 @@ mod tests {
                 message == REQUEST
             );
         }
+    }
+
+    #[test]
+    fn saved_gap_count_tracks_rows_even_when_loss_counts_are_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::new(0, SECOND, SECOND);
+        let mut gap = Record::new(0, Kind::Gap, Op::Overflow, 0);
+        gap.lost = Some(7);
+        recorder.push(gap);
+        recorder.mark(SECOND).unwrap();
+        recorder.push(Record::new(2 * SECOND, Kind::Gap, Op::Lost, 0));
+        let window = recorder.take(2 * SECOND + 1, false).pop().unwrap();
+        save(dir.path(), window, None, [-SECOND, SECOND], Stop::Complete).unwrap();
+
+        let preview = crate::report::run(&dir.path().join("1"), None).unwrap();
+        let files = &preview["files"];
+        let manifest: Value =
+            serde_json::from_str(files["manifest.json"].as_str().unwrap()).unwrap();
+        assert_eq!(manifest["gaps"], 2);
+        assert!(
+            files["report.md"]
+                .as_str()
+                .unwrap()
+                .contains("lost events is unknown")
+        );
     }
 
     #[test]
