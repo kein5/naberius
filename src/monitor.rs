@@ -644,6 +644,13 @@ fn save(
     requested: [i64; 2],
     stop: Stop,
 ) -> io::Result<()> {
+    // Strip trailing / and /. so the link check sees the final entry itself.
+    if out.components().as_path().is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the --out directory is now a symbolic link. Start naberius diagnose with a new --out directory",
+        ));
+    }
     let destination = out.join(w.id.to_string());
     let occupied = || {
         io::Error::new(
@@ -1453,6 +1460,38 @@ mod tests {
             let timeline = files["timeline.csv"].as_str().unwrap();
             assert_eq!(timeline.contains("1000.000000,gap,,,,lost,"), gaps == 1);
         }
+    }
+
+    #[test]
+    fn replaced_output_symlink_does_not_redirect_a_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("PRIVATE");
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::create_dir(&out).unwrap();
+        let mut recorder = Recorder::new(0, SECOND, 0);
+        recorder.mark(0).unwrap();
+        fs::remove_dir(&out).unwrap();
+        std::os::unix::fs::symlink(elsewhere.path(), &out).unwrap();
+
+        let mut saved = vec![];
+        let (code, error) = save_windows(
+            &mut recorder,
+            1,
+            None,
+            &out.join("."),
+            None,
+            [-SECOND, 0],
+            &mut saved,
+        )
+        .unwrap_err();
+        assert_eq!(code, 1);
+        assert!(
+            error.contains("--out") && error.contains("symbolic link"),
+            "{error}"
+        );
+        assert!(!error.contains("PRIVATE"), "{error}");
+        assert!(saved.is_empty());
+        assert!(fs::read_dir(elsewhere.path()).unwrap().next().is_none());
     }
 
     #[test]
