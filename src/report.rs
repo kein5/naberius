@@ -525,7 +525,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 _ if r.kind == Kind::Link => "a link",
                 _ => "a node",
             };
-            first_path_error = Some((aliases[&(r.epoch, r.object_id)], r.t_ns, label));
+            first_path_error = Some((aliases[&(r.epoch, r.object_id)], r.t_ns, label, r.op));
             tracked_object = Some(r);
         } else if let Some(error) = &tracked_object {
             if r.kind == Kind::Gap || r.epoch != error.epoch {
@@ -678,11 +678,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         String::new()
     };
-    let error_note = if let Some((alias, time, label)) = first_path_error {
-        let mut note = format!(
-            "\n\nThe first object that reported an error state in timeline.csv was {label} A{alias} at {:.6} ms.",
-            time as f64 / 1e6
-        );
+    let error_note = if let Some((alias, time, label, op)) = first_path_error {
+        let ms = time as f64 / 1e6;
+        let mut note = if op == Op::Snapshot {
+            format!(
+                "\n\nThe snapshot shows an error state for {label} A{alias} at {ms:.6} ms. It does not tell us when the error began."
+            )
+        } else {
+            format!(
+                "\n\nThe first object that reported an error state in timeline.csv was {label} A{alias} at {ms:.6} ms."
+            )
+        };
         if let Some(time) = active_after_error {
             write!(
                 note,
@@ -1304,6 +1310,8 @@ mod tests {
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         for (kind, op, state, expected) in [
             (Kind::Node, Op::Snapshot, State::Error, true),
+            (Kind::Link, Op::Snapshot, State::Error, true),
+            (Kind::Node, Op::Snapshot, State::Idle, false),
             (Kind::Link, Op::Add, State::Error, true),
             (Kind::Node, Op::Change, State::Error, true),
             (Kind::Link, Op::Remove, State::Error, false),
@@ -1315,7 +1323,16 @@ mod tests {
             let rows = format!("{}\n{}\n", json!(row), json!(mark));
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
-            assert_eq!(report.contains("reported an error state"), expected);
+            let snapshot = expected && op == Op::Snapshot;
+            assert_eq!(
+                report.contains("The snapshot shows an error state"),
+                snapshot
+            );
+            assert_eq!(report.contains("when the error began"), snapshot);
+            assert_eq!(
+                report.contains("reported an error state"),
+                expected && !snapshot
+            );
             assert_eq!(report.contains("Check the error rows"), expected);
             assert_eq!(report.contains("A1 at -0.000001 ms"), expected);
         }
