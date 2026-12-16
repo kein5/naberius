@@ -121,6 +121,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     io::ErrorKind::NotADirectory,
                     "Report requires a directory path for a single saved mark (e.g. ./cuts/1).",
                 )
+            } else if err.kind() == io::ErrorKind::PermissionDenied {
+                io::Error::new(
+                    err.kind(),
+                    format!(
+                        "Permission denied opening {name}. Check that you can access the directory for a single saved mark and read this file."
+                    ),
+                )
             } else if err.kind() == io::ErrorKind::NotFound {
                 io::Error::new(
                     err.kind(),

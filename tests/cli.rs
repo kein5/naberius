@@ -97,6 +97,8 @@ fn report_guides_users_to_a_complete_capture_directory() {
             let error = payload["error"].as_str().unwrap();
             assert!(error.contains(hint), "{error}");
             assert!(error.contains("single saved mark"));
+            assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+            assert!(!error.contains(dir.path().to_str().unwrap()));
             assert!(!zip.exists());
         }
     };
@@ -117,6 +119,21 @@ fn report_guides_users_to_a_complete_capture_directory() {
     check_input(".", "Missing events.jsonl");
     check_input("manifest.json", "directory path");
     let events = dir.path().join("events.jsonl");
+    #[cfg(target_os = "linux")]
+    if !rustix::process::geteuid().is_root() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(&events, "").unwrap();
+        for (path, hint) in [
+            (&manifest, "Permission denied opening manifest.json"),
+            (&events, "Permission denied opening events.jsonl"),
+        ] {
+            let original = path.metadata().unwrap().permissions();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            check_input(dir.path().to_str().unwrap(), hint);
+            std::fs::set_permissions(path, original).unwrap();
+        }
+        std::fs::remove_file(&events).unwrap();
+    }
     std::fs::create_dir(&events).unwrap();
     check_input(".", "events.jsonl must be a regular file");
     #[cfg(target_os = "linux")]
