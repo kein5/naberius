@@ -289,6 +289,14 @@ fn refused_session_ids() -> io::Result<Vec<u32>> {
                 io::ErrorKind::ConnectionRefused => ids.push(id),
                 _ if path_too_long(&err) => return Err(io::Error::other(SOCKET_PATH_TOO_LONG)),
                 io::ErrorKind::NotFound | io::ErrorKind::WouldBlock => (),
+                io::ErrorKind::PermissionDenied => {
+                    return Err(io::Error::new(
+                        err.kind(),
+                        format!(
+                            "Permission denied checking session {id}. Check the ownership and permissions of its socket in $XDG_RUNTIME_DIR/naberius."
+                        ),
+                    ));
+                }
                 _ => return Err(err),
             }
         }

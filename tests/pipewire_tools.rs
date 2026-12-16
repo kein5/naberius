@@ -583,6 +583,24 @@ fn doctor_reports_only_refused_session_sockets_without_removing_them() {
         inspect()["remnants"]["refused_session_ids"],
         serde_json::json!([2, 12])
     );
+    if !rustix::process::geteuid().is_root() {
+        let socket = sessions.join("1.sock");
+        fs::set_permissions(&socket, fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = inspect();
+        assert_eq!(denied["connected"], true);
+        assert!(denied["remnants"].is_null());
+        let error = denied["remnants_error"].as_str().unwrap();
+        assert!(
+            error.contains("session 1") && error.contains("permissions"),
+            "{error}"
+        );
+        assert!(!error.contains(root.path().to_str().unwrap()));
+        fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(
+            inspect()["remnants"]["refused_session_ids"],
+            serde_json::json!([2, 12])
+        );
+    }
     fs::set_permissions(&sessions, fs::Permissions::from_mode(0o755)).unwrap();
     let unavailable = inspect();
     assert!(unavailable["remnants"].is_null());
