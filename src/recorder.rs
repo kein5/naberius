@@ -316,7 +316,15 @@ impl Recorder {
             } else {
                 // Sort references by sequence, not object ID. Only copy retained states.
                 let mut states: Vec<_> = self.baseline.values().collect();
-                states.sort_unstable_by_key(|r| r.seq);
+                // When most states are discarded, partition at the gap sequence
+                // and sort only the newer states. Otherwise use one full sort.
+                if dropped > keep {
+                    let (_, _, retained) =
+                        states.select_nth_unstable_by_key(dropped - 1, |r| r.seq);
+                    retained.sort_unstable_by_key(|r| r.seq);
+                } else {
+                    states.sort_unstable_by_key(|r| r.seq);
+                }
                 gap.seq = states[dropped - 1].seq;
                 events.push(gap);
                 events.extend(states[dropped..].iter().copied().map(snapshot));
@@ -518,6 +526,29 @@ mod tests {
             assert_eq!(w.events[LIMIT - 2].op, Op::Change);
             assert_eq!(w.events[LIMIT - 1].op, Op::Dropout);
             assert!(w.events.windows(2).all(|pair| pair[0].seq < pair[1].seq));
+        }
+    }
+
+    #[test]
+    fn trimmed_snapshots_keep_sequence_order_across_the_partition_boundary() {
+        for keep in [1, 15, 16, 17] {
+            let mut r = Recorder::new(0, 10, 0);
+            // Object ID order differs from arrival order.
+            let ids = (0..32).map(|i| (i * 13) % 32 + 1).collect::<Vec<_>>();
+            for &id in &ids {
+                r.push(Record::new(0, Kind::Node, Op::Add, id));
+            }
+            for _ in 0..LIMIT - 2 - keep {
+                r.push(link(11, Op::Change));
+            }
+            r.mark(12).unwrap();
+            let window = r.take(13, false).pop().unwrap();
+            let dropped = ids.len() - keep;
+            assert_eq!(window.events[0].seq, dropped as u64);
+            assert_eq!(window.events[0].lost, Some(dropped as u64));
+            let retained = window.events[1..=keep].iter().map(|r| r.object_id);
+            assert!(retained.eq(ids[dropped..].iter().copied()));
+            assert_eq!(window.events[keep + 1].op, Op::Change);
         }
     }
 
