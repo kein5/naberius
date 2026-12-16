@@ -71,11 +71,11 @@ impl Graph {
                         Some(name) if name == "default" => {
                             self.default_metadata.insert(id);
                         }
-                        Some(Value::String(name)) if !name.is_empty() => {
+                        Some(_) => {
                             self.forget_default_metadata(id);
                             continue;
                         }
-                        _ => continue,
+                        None => continue,
                     }
                     // Monitor batches contain deltas. An empty array doesn't identify the deleted key.
                     if let Some(values) = item["metadata"].as_array()
@@ -715,6 +715,9 @@ mod tests {
         for replacement in [
             json!({"id":31,"info":null}),
             json!({"id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"settings"}}),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":""}}),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":null}}),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":42}}),
             json!({"id":31,"type":"PipeWire:Interface:Client"}),
             node(31),
         ] {
