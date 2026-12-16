@@ -245,6 +245,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut default_updates = 0;
     let mut nearest_default_ns: Option<i64> = None;
     let mut first_path_error = None;
+    let mut tracked_object = None;
+    let mut active_after_error = None;
     let mut removal = None;
     let mut addition = None;
     let mut mark_ids = BTreeSet::new();
@@ -508,6 +510,18 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             && r.state == Some(State::Error)
         {
             first_path_error = Some((aliases[&(r.epoch, r.object_id)], r.t_ns));
+            tracked_object = Some(r);
+        } else if let Some(error) = &tracked_object {
+            if r.kind == Kind::Gap || r.epoch != error.epoch {
+                tracked_object = None;
+            } else if r.kind == error.kind && r.object_id == error.object_id {
+                if r.generation != error.generation || r.op != Op::Change {
+                    tracked_object = None;
+                } else if r.state == Some(State::Active) {
+                    active_after_error = Some(r.t_ns);
+                    tracked_object = None;
+                }
+            }
         }
     }
     if !rows.fill_buf()?.is_empty() {
@@ -636,10 +650,19 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         String::new()
     };
     let error_note = if let Some((alias, time)) = first_path_error {
-        format!(
+        let mut note = format!(
             "\n\nA node or link on the monitored path reported an error state. The first such observation in timeline.csv was for A{alias} at {:.6} ms.",
             time as f64 / 1e6
-        )
+        );
+        if let Some(time) = active_after_error {
+            write!(
+                note,
+                " The first subsequent active state for A{alias} was recorded at {:.6} ms.",
+                time as f64 / 1e6
+            )
+            .expect("writing to a String cannot fail");
+        }
+        note
     } else {
         String::new()
     };
@@ -656,7 +679,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     } else {
         (
             "No link removal was recorded in this window. The cause remains unknown.",
-            if first_path_error.is_some() {
+            if active_after_error.is_some() {
+                "Compare the error and active rows in timeline.csv with the mark. An active state alone cannot confirm that audio resumed."
+            } else if first_path_error.is_some() {
                 "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
             } else if default_updates > 0 {
                 "Check whether the app follows the default input or uses a specific device. Compare the default and link rows near the mark in timeline.csv."
@@ -1234,6 +1259,78 @@ mod tests {
             assert_eq!(report.contains("reported an error state"), expected);
             assert_eq!(report.contains("Check the error rows"), expected);
             assert_eq!(report.contains("A1 at -0.000001 ms"), expected);
+        }
+    }
+
+    #[test]
+    fn active_after_error_requires_continuous_observation_of_the_same_object() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-3,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        for kind in [Kind::Node, Kind::Link] {
+            let mut error = Record::new(-3, kind, Op::Snapshot, 123456);
+            error.state = Some(State::Error);
+            let active = Record {
+                t_ns: -1,
+                op: Op::Change,
+                state: Some(State::Active),
+                ..error
+            };
+            let middle = Record { t_ns: -2, ..active };
+            for (row, expected) in [
+                (middle, Some("-0.000002")),
+                (
+                    Record {
+                        object_id: 99,
+                        ..middle
+                    },
+                    Some("-0.000001"),
+                ),
+                (
+                    Record {
+                        state: Some(State::Idle),
+                        ..middle
+                    },
+                    Some("-0.000001"),
+                ),
+                (
+                    Record {
+                        op: Op::Remove,
+                        ..middle
+                    },
+                    None,
+                ),
+                (
+                    Record {
+                        generation: 2,
+                        ..middle
+                    },
+                    None,
+                ),
+                (Record { epoch: 2, ..middle }, None),
+                (Record::new(-2, Kind::Gap, Op::Lost, 0), None),
+            ] {
+                manifest["gaps"] = json!(u64::from(row.kind == Kind::Gap));
+                fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+                let rows = [error, row, active, mark]
+                    .map(|r| json!(r).to_string())
+                    .join("\n");
+                fs::write(root.join("events.jsonl"), rows).unwrap();
+                let body = &files(root).unwrap()["report.md"];
+                assert_eq!(
+                    body.contains("The first subsequent active state for A1 was recorded"),
+                    expected.is_some(),
+                    "{row:?}"
+                );
+                if let Some(time) = expected {
+                    assert!(body.contains(&format!(
+                        "The first subsequent active state for A1 was recorded at {time} ms."
+                    )));
+                }
+                assert!(!body.contains("123456"));
+            }
         }
     }
 
