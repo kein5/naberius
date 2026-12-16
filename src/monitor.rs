@@ -567,6 +567,8 @@ fn save(
         writeln!(writer)?;
     }
     writer.flush()?;
+    // Release the events file descriptor before opening the manifest.
+    drop(writer);
     let manifest = Manifest {
         schema_version: 1,
         mark_id: w.id,
