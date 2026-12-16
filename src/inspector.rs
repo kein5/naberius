@@ -94,7 +94,7 @@ impl Inspector {
                 out,
             } => crate::monitor::diagnose(target, before, after, out),
             #[cfg(target_os = "linux")]
-            Self::Mark { session, .. } => crate::monitor::mark(session.map(|id| id.to_string())),
+            Self::Mark { session, .. } => crate::monitor::mark(session),
             #[cfg(not(target_os = "linux"))]
             _ => crate::unavailable(),
         }

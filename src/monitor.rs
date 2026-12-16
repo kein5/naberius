@@ -138,36 +138,20 @@ fn read_mark_request(mut stream: &UnixStream, deadline: Instant) -> io::Result<b
     }
 }
 
-fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8, String)> {
+fn connect_session(dir: &Path, session: Option<u32>) -> Result<UnixStream, (u8, String)> {
     let mut selected = None;
     let mut ids = Vec::new();
-    for entry in fs::read_dir(dir).map_err(failed)? {
-        let entry = entry.map_err(failed)?;
-        let path = entry.path();
-        // diagnose names each socket after its process ID.
-        let Some(name) = path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.strip_suffix(".sock"))
-        else {
-            continue;
-        };
-        let Ok(id) = crate::inspector::parse_session(name) else {
-            continue;
-        };
-        if session.is_some_and(|wanted| wanted != name) {
-            continue;
-        }
+    let mut check = |id, path: &Path, kind: io::Result<fs::FileType>| {
         // A symlink to a live socket must not count as a second session.
-        match entry.file_type() {
+        match kind {
             Ok(kind) if kind.is_socket() => (),
-            Ok(_) => continue,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Ok(_) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(err) => return Err(failed(err)),
         }
         // A killed monitor leaves its socket behind. Never unlink a path that
         // another session could have rebound while we were checking it.
-        match try_connect_session(&path) {
+        match try_connect_session(path) {
             Ok(stream) => {
                 ids.push(id);
                 selected = Some(stream);
@@ -180,9 +164,27 @@ fn connect_session(dir: &Path, session: Option<&str>) -> Result<UnixStream, (u8,
                     io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
                 ) =>
             {
-                continue;
+                return Ok(());
             }
             Err(e) => return Err(precondition(e)),
+        }
+        Ok(())
+    };
+    if let Some(id) = session {
+        let path = dir.join(format!("{id}.sock"));
+        check(id, &path, path.symlink_metadata().map(|m| m.file_type()))?;
+    } else {
+        for entry in fs::read_dir(dir).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let name = entry.file_name();
+            let Some(id) = name
+                .to_str()
+                .and_then(|name| name.strip_suffix(".sock"))
+                .and_then(|name| crate::inspector::parse_session(name).ok())
+            else {
+                continue;
+            };
+            check(id, &entry.path(), entry.file_type())?;
         }
     }
     if ids.len() > 1 {
@@ -218,7 +220,7 @@ fn try_connect_session(path: &Path) -> io::Result<UnixStream> {
     Ok(stream)
 }
 
-fn missing_session(session: Option<&str>) -> (u8, String) {
+fn missing_session(session: Option<u32>) -> (u8, String) {
     precondition(match session {
         Some(_) => {
             "No matching running session. Check --session against the ID printed by naberius diagnose."
@@ -299,8 +301,7 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
     }
 }
 
-pub fn mark(session: Option<String>) -> crate::Outcome {
-    let session = session.as_deref();
+pub fn mark(session: Option<u32>) -> crate::Outcome {
     let dir = session_directory(false).map_err(|err| match err.kind() {
         io::ErrorKind::NotFound => missing_session(session),
         _ => failed(err),
@@ -994,7 +995,7 @@ mod tests {
         let _other = UnixListener::bind(dir.path().join("2.sock")).unwrap();
         let (_, message) = connect_session(dir.path(), None).unwrap_err();
         assert!(message.contains("available IDs: 1, 2"), "{message}");
-        assert!(connect_session(dir.path(), Some("2")).is_ok());
+        assert!(connect_session(dir.path(), Some(2)).is_ok());
     }
 
     #[test]
@@ -1008,8 +1009,10 @@ mod tests {
         let live = UnixListener::bind(dir.path().join("2.sock")).unwrap();
         std::os::unix::fs::symlink("2.sock", dir.path().join("4.sock")).unwrap();
         fs::write(dir.path().join("5.sock"), "unrelated").unwrap();
-        assert_eq!(connect(Some("4")).unwrap_err().0, 4);
-        assert_eq!(connect(Some("1")).unwrap_err().0, 4);
+        for id in [4, 5, 99] {
+            assert_eq!(connect(Some(id)).unwrap_err(), missing_session(Some(id)));
+        }
+        assert_eq!(connect(Some(1)).unwrap_err().0, 4);
         let selected = connect(None).unwrap();
         assert_eq!(
             selected.peer_addr().unwrap().as_pathname(),
@@ -1027,11 +1030,7 @@ mod tests {
             "select one running session with --session (available IDs: 2, 3, 10)"
         );
         assert_eq!(
-            connect(Some("3"))
-                .unwrap()
-                .peer_addr()
-                .unwrap()
-                .as_pathname(),
+            connect(Some(3)).unwrap().peer_addr().unwrap().as_pathname(),
             other.local_addr().unwrap().as_pathname()
         );
     }
