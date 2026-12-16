@@ -53,6 +53,17 @@ fn spawn_dump_reader(read: impl FnOnce() + Send + 'static) -> Result<(), (u8, St
     Ok(())
 }
 
+fn read_doctor_snapshot(mut stdout: impl Read) -> Result<Vec<u8>, (u8, String)> {
+    let mut bytes = Vec::new();
+    stdout.read_to_end(&mut bytes).map_err(|err| {
+        failed(format!(
+            "{}. Run pw-dump -N in the same session to check the PipeWire connection.",
+            BatchError::Read(err.kind()).describe("snapshot")
+        ))
+    })?;
+    Ok(bytes)
+}
+
 fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
     let mut child = Monitor(
         pw_dump_command()
@@ -64,12 +75,10 @@ fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
     );
     // Drain the pipe while pw-dump runs. Either EOF or process exit can come first.
     let deadline = Instant::now() + SNAPSHOT_TIMEOUT;
-    let mut stdout = child.0.stdout.take().unwrap();
+    let stdout = child.0.stdout.take().unwrap();
     let (tx, rx) = mpsc::channel();
     spawn_dump_reader(move || {
-        let mut bytes = Vec::new();
-        let result = stdout.read_to_end(&mut bytes).map(|_| bytes);
-        let _ = tx.send(result);
+        let _ = tx.send(read_doctor_snapshot(stdout));
     })?;
     let timeout = || {
         precondition(
@@ -81,8 +90,7 @@ fn doctor_snapshot() -> Result<Vec<u8>, (u8, String)> {
         .map_err(|err| match err {
             mpsc::RecvTimeoutError::Timeout => timeout(),
             mpsc::RecvTimeoutError::Disconnected => failed("Could not read the PipeWire snapshot."),
-        })?
-        .map_err(failed)?;
+        })??;
     loop {
         if let Some(status) = child.0.try_wait().map_err(failed)? {
             if status.success() {
@@ -1530,15 +1538,25 @@ mod tests {
         assert!(rx.recv().is_err());
     }
 
+    struct FailedRead;
+    impl Read for FailedRead {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::ConnectionReset, "PRIVATE"))
+        }
+    }
+
+    #[test]
+    fn doctor_read_errors_retain_only_the_error_kind() {
+        let (code, message) = read_doctor_snapshot(b"[]".as_slice().chain(FailedRead)).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(message.contains("snapshot from pw-dump"), "{message}");
+        assert!(message.contains(&io::ErrorKind::ConnectionReset.to_string()));
+        assert!(message.contains("pw-dump -N"));
+        assert!(!message.contains("PRIVATE"));
+    }
+
     #[test]
     fn subscription_read_errors_retain_only_the_error_kind() {
-        struct FailedRead;
-        impl Read for FailedRead {
-            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-                Err(io::Error::new(io::ErrorKind::ConnectionReset, "PRIVATE"))
-            }
-        }
-
         let (tx, rx) = mpsc::sync_channel(1);
         let overflow = AtomicBool::new(false);
         read_batches(b"[".as_slice().chain(FailedRead), tx, &overflow);
