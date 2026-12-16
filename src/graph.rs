@@ -184,6 +184,20 @@ impl Graph {
         let (id, _) = matches.next()?;
         matches.next().is_none().then_some(id)
     }
+    fn default_input_serial(&self) -> Option<u64> {
+        let (_, name) = self.default_input.as_ref()?;
+        // Metadata refers to node.name, even outside the requested target.
+        let mut matches = self.targets(None).filter(|(_, node)| node.name == *name);
+        let (id, node) = matches.next()?;
+        if matches.next().is_some()
+            || self
+                .targets(None)
+                .any(|(other, candidate)| other != id && candidate.serial == node.serial)
+        {
+            return None;
+        }
+        Some(node.serial)
+    }
     pub fn doctor(&self, target: Option<&str>) -> Value {
         let nodes: Vec<_> = self.targets(target).collect();
         let links: Vec<_> = self
@@ -249,7 +263,8 @@ impl Graph {
             .map(|(_, o)| json!({"serial":o.serial,"app":o.app,"node":o.name,"state":o.row.state}))
             .collect();
         let mut result = json!({"connected":true,
-            "default_input":self.default_input.as_ref().map(|(_, name)| name),"statistics":null,"statistics_reason":"unsupported",
+            "default_input":self.default_input.as_ref().map(|(_, name)| name),
+            "default_input_serial":self.default_input_serial(),"statistics":null,"statistics_reason":"unsupported",
             "creation_permission":null,"remnants":null});
         result["nodes"] = Value::Array(nodes);
         result["links"] = Value::Array(links);
@@ -755,6 +770,33 @@ mod tests {
         assert_eq!(graph.changes(8, 3, false)[0].op, Op::Remove);
         graph.update(vec![default("private-second")]);
         assert_eq!(graph.changes(8, 4, false)[0].op, Op::Add);
+    }
+
+    #[test]
+    fn doctor_resolves_the_default_across_all_nodes_even_when_filtered() {
+        let mut graph = Graph::default();
+        let node = |id, serial, name| {
+            json!({"id":id,"type":"PipeWire:Interface:Node",
+            "info":{"props":{"object.serial":serial,"node.name":name,"application.name":"mic"}}})
+        };
+        let serial = |graph: &Graph| graph.doctor(Some("app"))["default_input_serial"].clone();
+        graph.update(vec![
+            node(1, 10, "app"),
+            json!({"id":31,"type":"PipeWire:Interface:Metadata",
+                "props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":{"name":"mic"}}]}),
+        ]);
+        assert_eq!(serial(&graph), Value::Null);
+        graph.update(vec![node(2, 20, "mic")]);
+        assert_eq!(serial(&graph), 20);
+        graph.update(vec![node(3, 30, "mic")]);
+        assert_eq!(serial(&graph), Value::Null);
+        graph.update(vec![node(3, 20, "other")]);
+        assert_eq!(serial(&graph), Value::Null);
+        graph.update(vec![json!({"id":3,"info":null})]);
+        assert_eq!(serial(&graph), 20);
+        graph.update(vec![json!({"id":31,"info":null})]);
+        assert_eq!(serial(&graph), Value::Null);
     }
 
     #[test]

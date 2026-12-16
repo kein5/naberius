@@ -43,6 +43,8 @@ If `pw-dump -N` takes longer than five seconds, `doctor` stops it and exits with
 
 Check the `state` of each node and link before starting a capture. `doctor` uses the same labels as the timeline (`active`, `idle`, `suspended`, and `error`). A missing or unrecognized state appears as `null`.
 
+Compare `default_input_serial` with each incoming link’s `from` value in `doctor --target` output. An app can use a different input from the default. The serial is `null` if the default is unknown or its node name or serial cannot be matched uniquely.
+
 After a forced exit, check `remnants.refused_session_ids` in the `doctor` output. It lists session sockets that refused a connection during the check. An empty list means none refused, and `remnants: null` means the check was unavailable. The check sends no marks and removes no sockets.
 
 **1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory.
