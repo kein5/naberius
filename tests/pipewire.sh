@@ -138,6 +138,11 @@ test "$status" = 4
 rejection=$(<"$out/rejection")
 [[ $rejection == *'Mark rejected'*'four windows already open'* ]]
 [[ $rejection == *'Saved mark'*'new timestamp'* ]]
+status=0
+reply=$("$bin" mark --event dropout --session "$pid" --json 2>"$out/json-rejection") || status=$?
+test "$status" = 4
+[[ $reply == *'"schema_version":1'* && $reply == *'"error":"Mark rejected:'*'four windows already open'* ]]
+[[ $reply != *'"result":'* ]]
 kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
