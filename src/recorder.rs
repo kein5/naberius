@@ -254,7 +254,10 @@ impl Recorder {
         if self.history.len() == LIMIT {
             let old = self.history.pop_front().unwrap();
             self.baseline.clear();
-            let mut gap = Record::new(old.t_ns, Kind::Gap, Op::Overflow, 0);
+            // Keep the first drop for count attribution. The latest drop bounds
+            // the retained history through self.start.
+            let first_drop = self.overflow.as_ref().map_or(old.t_ns, |gap| gap.t_ns);
+            let mut gap = Record::new(first_drop, Kind::Gap, Op::Overflow, 0);
             gap.seq = old.seq;
             gap.lost = loss_count(self.overflow.iter().chain([&old]));
             self.overflow = Some(gap);
@@ -270,11 +273,17 @@ impl Recorder {
         }
         self.expire(now);
         self.marks += 1;
-        let start = self.start.max(now - self.before);
+        let requested_start = now - self.before;
+        let start = self.start.max(requested_start);
         // A full window makes room for its mark by trimming the prefix.
         let rows = self.baseline.len() + self.history.len() + usize::from(self.overflow.is_some());
         let mut events = Vec::with_capacity(rows + usize::from(rows < LIMIT));
         if let Some(mut gap) = self.overflow {
+            // The baseline can still be incomplete, but the cumulative count
+            // cannot be split across the requested boundary.
+            if gap.t_ns < requested_start {
+                gap.lost = None;
+            }
             gap.t_ns = start;
             events.push(gap);
         }
@@ -318,6 +327,29 @@ mod tests {
             to: Some(2),
             ..Record::new(t, Kind::Link, op, 3)
         }
+    }
+
+    #[test]
+    fn ring_loss_counts_only_apply_when_the_requested_history_covers_all_drops() {
+        let mut recorder = Recorder::new(0, 10, 0);
+        recorder.push(link(0, Op::Add));
+        for _ in 0..=LIMIT {
+            recorder.push(link(1, Op::Change));
+        }
+        // The first two discarded rows straddle the second window's cutoff.
+        recorder.mark(10).unwrap();
+        recorder.mark(11).unwrap();
+        recorder.mark(30).unwrap();
+        let windows = recorder.take(31, false);
+        let first_gap = |w: &Window| {
+            let gap = w.events[0];
+            assert_eq!((gap.kind, gap.op), (Kind::Gap, Op::Overflow));
+            assert_eq!(gap.t_ns, w.start);
+            gap.lost
+        };
+        assert_eq!(first_gap(&windows[0]), Some(4));
+        assert_eq!(first_gap(&windows[1]), None);
+        assert_eq!(first_gap(&windows[2]), None);
     }
 
     #[test]
