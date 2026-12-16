@@ -273,6 +273,24 @@ fn doctor_discards_dump_stderr_at_the_source() {
     assert_eq!(payload["result"]["connected"], true);
 }
 
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn doctor_reports_reader_startup_failure_as_json() {
+    let root = mock_dump("echo '[]'");
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .env("PATH", root.path())
+        // Request a stack larger than the process address space in this child only.
+        .env("RUST_MIN_STACK", (1u64 << 60).to_string())
+        .args(["doctor", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(error.contains("pw-dump reader"), "{error}");
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+}
+
 #[test]
 fn doctor_reports_failed_dump_without_exposing_its_output() {
     let root = mock_dump("echo SECRET\necho PRIVATE >&2\nexit 17");
