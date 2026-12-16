@@ -749,7 +749,13 @@ fn initial_graph(
     }
 }
 
-pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::Outcome {
+pub fn diagnose(
+    target: String,
+    before: u8,
+    after: u8,
+    out: PathBuf,
+    saved_mark_ids: &mut Option<Vec<u64>>,
+) -> crate::Outcome {
     let requested = [-i64::from(before) * SECOND, i64::from(after) * SECOND];
     let interrupted = Arc::new(AtomicBool::new(false));
     let signal = interrupted.clone();
@@ -806,7 +812,8 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
     crate::diagnostic(format_args!(
         "Run this command in another terminal when you notice a dropout.\nnaberius mark --event dropout --session {session}"
     ));
-    let mut saved = vec![];
+    // Distinguish a session with no saved marks from a failure before readiness.
+    let saved = saved_mark_ids.insert(Vec::new());
     let mut previous = read_cpu();
     let mut sampled = now();
     loop {
@@ -849,7 +856,7 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
             &out,
             identity,
             requested,
-            &mut saved,
+            saved,
         )?;
         if let Some((reason, code, message)) = stop {
             if matches!(reason, Stop::Interrupted) && saved.is_empty() {

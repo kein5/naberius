@@ -157,7 +157,7 @@ done
 check_audio_state
 
 # With two live monitors, probing the sockets must not mark either session.
-"$bin" diagnose --target app --out "$out/first" &
+"$bin" diagnose --target app --out "$out/first" --json >"$out/first.json" &
 first=$!
 "$bin" diagnose --target app --out "$out/second" &
 second=$!
@@ -179,6 +179,7 @@ for pid in "$first" "$second"; do
   wait "$pid" || status=$?
   test "$status" = 130
 done
+grep -Fq '"saved_mark_ids":[]' "$out/first.json"
 test -z "$(ls -A "$out/first")"
 test -f "$out/second/1/manifest.json"
 test ! -e "$out/second/2"
