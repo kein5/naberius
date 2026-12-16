@@ -47,7 +47,10 @@ fn has_registry_state(items: &[Value]) -> bool {
     // Removals and entries without an ID or interface provide no initial state.
     items.iter().any(|item| {
         item["id"].is_u64()
-            && item["type"].as_str().is_some_and(|name| !name.is_empty())
+            && item["type"]
+                .as_str()
+                .and_then(|name| name.strip_prefix("PipeWire:Interface:"))
+                .is_some_and(|interface| !interface.is_empty())
             && item.get("info") != Some(&Value::Null)
     })
 }

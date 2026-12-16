@@ -121,6 +121,9 @@ fn doctor_requires_registry_state_before_reporting_a_connection() {
         "[]",
         r#"[{},null,{"id":8},{"type":"SECRET"}]"#,
         r#"[{"id":8,"type":"SECRET","info":null}]"#,
+        r#"[{"id":8,"type":"SECRET"}]"#,
+        r#"[{"id":8,"type":"PipeWire:Interface:"}]"#,
+        r#"[{"id":8,"type":"PipeWire:Interface:Node","info":null}]"#,
     ] {
         let root = mock_dump(&format!("echo '{data}'"));
         for args in [vec!["doctor"], vec!["doctor", "--target", "app"]] {
