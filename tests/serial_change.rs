@@ -99,19 +99,29 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
     assert_mode("naberius", 0o700);
     assert_mode(&format!("naberius/{}.sock", monitor.id()), 0o600);
     assert_mode("cuts", 0o700);
+    let first = cli().args(["mark", "--event", "dropout"]).output().unwrap();
+    assert!(first.status.success());
+    let message = String::from_utf8(first.stdout).unwrap();
+    assert!(message.contains("Accepted mark 1"), "{message}");
     assert!(
-        cli()
-            .args(["mark", "--event", "dropout"])
-            .output()
-            .unwrap()
-            .status
-            .success()
+        message.contains(&format!("30s before and {after} after")),
+        "{message}"
     );
+    assert!(message.contains("Saved mark 1"), "{message}");
     match stop {
         Stop::ClosedStderr => {
             drop(monitor.stderr.take());
-            let second = cli().args(["mark", "--event", "dropout"]).output().unwrap();
+            let second = cli()
+                .args(["mark", "--event", "dropout", "--json"])
+                .output()
+                .unwrap();
             assert!(second.status.success());
+            let reply: Value = serde_json::from_slice(&second.stdout).unwrap();
+            assert_eq!(reply["result"]["mark_id"], 2);
+            assert_eq!(
+                reply["result"]["requested_ns"],
+                json!([-30_000_000_000i64, 60_000_000_000i64])
+            );
             kill_process_group(Pid::from_child(&monitor), Signal::INT).unwrap();
         }
         Stop::SaveConflict => {
