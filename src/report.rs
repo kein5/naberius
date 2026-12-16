@@ -245,6 +245,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut timeline = String::from(
         "t_ms,kind,object,from,to,op,lost,state,interval_ns,cpu_permille,memory_bytes,role\n",
     );
+    let mut has_link = false;
     let mut removed = 0;
     let mut added = 0;
     let mut default_updates = 0;
@@ -475,6 +476,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             _ => (),
         }
+        has_link |= r.kind == Kind::Link;
         let role = match (r.kind, m.target_object_id) {
             (Kind::Node, Some(id)) if r.object_id == id => "target",
             (Kind::Node, Some(_)) => "upstream",
@@ -701,6 +703,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 "Compare the error and active rows in timeline.csv with the mark. An active state alone cannot confirm that audio resumed."
             } else if first_path_error.is_some() {
                 "Check the error rows in timeline.csv and follow the same object to see whether its state recovered."
+            } else if !has_link && default_updates > 0 {
+                "Check whether the app follows the default input or uses a specific device. No links were recorded. Run `naberius doctor --target serial:NUMBER` while the app is using audio to check its current input links."
+            } else if !has_link {
+                "No links were recorded. Run `naberius doctor --target serial:NUMBER` while the app is using audio to check its current input links."
             } else if default_updates > 0 {
                 "Check whether the app follows the default input or uses a specific device. Compare the default and link rows near the mark in timeline.csv."
             } else {
@@ -1442,6 +1448,41 @@ mod tests {
                 report.contains(&format!("nearest the mark was at {expected} ms")),
                 "{report}"
             );
+        }
+    }
+
+    #[test]
+    fn report_only_suggests_inspecting_link_rows_when_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-2,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        for op in [Op::Snapshot, Op::Change, Op::Add] {
+            for kind in [Kind::Node, Kind::Link] {
+                let first = Record::new(-2, kind, op, 2);
+                let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+                let update = Record::new(-1, Kind::Default, Op::Change, 0);
+                for rows in [vec![first, mark], vec![first, update, mark]] {
+                    let input = rows
+                        .iter()
+                        .map(|r| json!(r).to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    fs::write(root.join("events.jsonl"), input).unwrap();
+                    let body = &files(root).unwrap()["report.md"];
+                    assert_eq!(
+                        body.contains("naberius doctor --target serial:NUMBER"),
+                        kind == Kind::Node,
+                        "{body}"
+                    );
+                    assert_eq!(
+                        body.contains("link states") || body.contains("link rows near"),
+                        kind == Kind::Link,
+                        "{body}"
+                    );
+                }
+            }
         }
     }
 
