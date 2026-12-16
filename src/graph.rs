@@ -943,6 +943,7 @@ mod tests {
             ("shared", false),
             ("other", false),
             ("serial:99", false),
+            ("mic\0hidden", false),
             ("unique", true),
         ] {
             let mut graph = Graph::default();
