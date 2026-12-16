@@ -646,12 +646,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 tracked_object = None;
             } else if r.kind == error.kind && r.object_id == error.object_id {
                 if r.generation == error.generation && r.op == Op::Remove {
-                    removed_after_error = Some(r.t_ns);
+                    removed_after_error = Some((r.t_ns, index + 2));
                 }
                 if r.generation != error.generation || r.op != Op::Change {
                     tracked_object = None;
                 } else if r.state == Some(State::Active) {
-                    active_after_error = Some(r.t_ns);
+                    active_after_error = Some((r.t_ns, index + 2));
                     tracked_object = None;
                 }
             }
@@ -957,17 +957,17 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 "\n\nThe first object that reported an error state was {label} A{alias} at {ms:.6} ms on line {line} of timeline.csv."
             )
         };
-        if let Some(time) = active_after_error {
+        if let Some((time, line)) = active_after_error {
             write!(
                 note,
-                " The first subsequent active state for A{alias} was recorded at {:.6} ms. An active state alone cannot confirm that audio resumed.",
+                " The first subsequent active state for A{alias} was recorded at {:.6} ms on line {line} of timeline.csv. An active state alone cannot confirm that audio resumed.",
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
-        } else if let Some(time) = removed_after_error {
+        } else if let Some((time, line)) = removed_after_error {
             write!(
                 note,
-                " A{alias} left the monitored path at {} ms before any active state was observed after the error.",
+                " A{alias} left the monitored path at {} ms on line {line} of timeline.csv before any active state was observed after the error.",
                 milliseconds(time)
             )
             .expect("writing to a String cannot fail");
@@ -2127,20 +2127,20 @@ mod tests {
                 assert!(body.contains("An active state alone cannot confirm that audio resumed."));
             }
             for (row, expected) in [
-                (middle, Some("-0.000002")),
+                (middle, Some(("-0.000002", 3))),
                 (
                     Record {
                         object_id: 99,
                         ..middle
                     },
-                    Some("-0.000001"),
+                    Some(("-0.000001", 4)),
                 ),
                 (
                     Record {
                         state: Some(State::Idle),
                         ..middle
                     },
-                    Some("-0.000001"),
+                    Some(("-0.000001", 4)),
                 ),
                 (
                     Record {
@@ -2179,9 +2179,9 @@ mod tests {
                     expected.is_some(),
                     "{row:?}"
                 );
-                if let Some(time) = expected {
+                if let Some((time, line)) = expected {
                     assert!(body.contains(&format!(
-                        "The first subsequent active state for A1 was recorded at {time} ms."
+                        "The first subsequent active state for A1 was recorded at {time} ms on line {line} of timeline.csv."
                     )));
                 }
                 assert_eq!(
@@ -2203,6 +2203,9 @@ mod tests {
                     "{row:?}"
                 );
                 if removed {
+                    assert!(body.contains(
+                        "A1 left the monitored path at -0.000002 ms on line 3 of timeline.csv before any active state was observed after the error."
+                    ));
                     assert!(!body.contains("follow the same object"));
                 }
                 assert!(!body.contains("123456"));
