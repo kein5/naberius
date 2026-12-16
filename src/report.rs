@@ -147,6 +147,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "Invalid mark_id in manifest.json. Expected a positive mark ID.",
         ));
     }
+    if m.target_object_id == Some(0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Invalid target_object_id in manifest.json. Expected a positive node ID or null.",
+        ));
+    }
     if m.gaps >= crate::recorder::LIMIT as u64 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -1145,6 +1151,10 @@ mod tests {
                 .all(|line| line.ends_with(','))
         );
 
+        manifest["target_object_id"] = Value::Null;
+        fs::write(&path, manifest.to_string()).unwrap();
+        assert_eq!(files(root).unwrap(), legacy);
+
         manifest["target_object_id"] = json!(987655);
         fs::write(&path, manifest.to_string()).unwrap();
         let shared = files(root).unwrap();
@@ -1475,6 +1485,7 @@ mod tests {
             "gaps":0,"stop":"complete"});
         for (field, value, hint) in [
             ("mark_id", json!(0), "positive"),
+            ("target_object_id", json!(0), "positive"),
             ("gaps", json!(crate::recorder::LIMIT), "mark row"),
             ("gaps", json!(u64::MAX), "mark row"),
             ("requested_ns", json!([0, 0]), "before"),
