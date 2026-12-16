@@ -243,7 +243,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removed = 0;
     let mut added = 0;
     let mut default_updates = 0;
-    let mut nearest_default_ns: Option<i64> = None;
+    let mut nearest_default: Option<Record> = None;
     let mut first_path_error = None;
     let mut tracked_object = None;
     let mut active_after_error = None;
@@ -372,8 +372,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Default, Op::Add | Op::Change | Op::Remove) => {
                 default_updates += 1;
                 // Keep the earlier observation when both are equally close to the mark.
-                if nearest_default_ns.is_none_or(|t| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
-                    nearest_default_ns = Some(r.t_ns);
+                if nearest_default
+                    .as_ref()
+                    .is_none_or(|prev| r.t_ns.unsigned_abs() < prev.t_ns.unsigned_abs())
+                {
+                    nearest_default = Some(r);
                 }
             }
             (Kind::Load, Op::Sample) if r.source == Source::Host => {
@@ -590,11 +593,19 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let suffix = if n == 1 { "" } else { "s" };
         fmt::from_fn(move |f| write!(f, "{n} {noun}{suffix}"))
     };
-    let default_note = if let Some(time) = nearest_default_ns {
+    let default_note = if let Some(update) = nearest_default {
+        let transition = match (update.from, update.to) {
+            (Some(from), Some(to)) if from != to => format!(
+                " The default input reference changed from A{} to A{}.",
+                aliases[&(update.epoch, from)],
+                aliases[&(update.epoch, to)]
+            ),
+            _ => String::new(),
+        };
         let updates = count(default_updates, "update");
         format!(
-            "\n\nThe timeline records {updates} to the default input reference. The recorded update nearest the mark was at {:.6} ms. Default input records alone do not establish which input the application used.",
-            time as f64 / 1e6
+            "\n\nThe timeline records {updates} to the default input reference. The recorded update nearest the mark was at {:.6} ms.{transition} Default input records alone do not establish which input the application used.",
+            update.t_ns as f64 / 1e6
         )
     } else {
         String::new()
@@ -1372,17 +1383,31 @@ mod tests {
         let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,1000000000],
             "actual_ns":[-1000000000,1000000000],"stats_available":false,"gaps":0,"stop":"complete"});
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
-        let before = Record::new(-500_000_000, Kind::Default, Op::Remove, 0);
+        let before = Record {
+            from: Some(874231),
+            to: Some(874232),
+            ..Record::new(-500_000_000, Kind::Default, Op::Change, 0)
+        };
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        for (time, expected) in [
-            (1, "0.000001"),
-            (500_000_000, "-500.000000"),
-            (900_000_000, "-500.000000"),
+        for (time, next, expected, switched) in [
+            (1, None, "0.000001", false),
+            (1, before.to, "0.000001", false),
+            (500_000_000, None, "-500.000000", true),
+            (900_000_000, None, "-500.000000", true),
         ] {
-            let after = Record::new(time, Kind::Default, Op::Add, 0);
+            let after = Record {
+                from: before.to,
+                to: next,
+                ..Record::new(time, Kind::Default, Op::Change, 0)
+            };
             let rows = format!("{}\n{}\n{}\n", json!(before), json!(mark), json!(after));
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
+            assert_eq!(
+                report.contains("The default input reference changed from"),
+                switched
+            );
+            assert!(!report.contains("87423"));
             assert!(
                 report.contains(&format!("nearest the mark was at {expected} ms")),
                 "{report}"
@@ -1408,6 +1433,12 @@ mod tests {
             (vec![mark], 0, 0, no_removal),
             (vec![default(-2, Op::Snapshot), mark], 0, 0, no_removal),
             (vec![change, mark], 0, 1, no_removal),
+            (
+                vec![default(-2, Op::Remove), default(-1, Op::Add), mark],
+                0,
+                2,
+                no_removal,
+            ),
             (vec![error, change, mark], 0, 1, "Check the error rows"),
             (vec![removed, mark], 0, 0, "Compare the removed link"),
             (
