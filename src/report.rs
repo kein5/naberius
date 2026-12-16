@@ -200,6 +200,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut lost_events = Some(0u128);
     let mut host_samples = 0;
     let mut cpu_readings = 0;
+    let mut highest_cpu = None;
     let mut memory_readings = 0;
     let mut has_other_load = false;
     let mut last = None;
@@ -304,7 +305,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     ));
                 }
                 host_samples += 1;
-                cpu_readings += usize::from(r.cpu_permille.is_some());
+                if let Some(cpu) = r.cpu_permille {
+                    cpu_readings += 1;
+                    // Rows are chronological. Keep the first sample in a tie.
+                    if highest_cpu.is_none_or(|(best, _)| cpu > best) {
+                        highest_cpu = Some((cpu, r.t_ns));
+                    }
+                }
                 memory_readings += usize::from(r.memory_bytes.is_some());
             }
             (Kind::Load, Op::Sample) => has_other_load = true,
@@ -471,9 +478,19 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         format!("\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms.")
     };
     let load_note = if host_samples > 0 && !has_other_load {
-        format!(
+        let mut note = format!(
             "\n\nLoad samples in timeline.csv cover the whole host. CPU usage was available in {cpu_readings} of {host_samples} and memory usage in {memory_readings} of {host_samples}. The cpu_permille column uses 1000 for 100% CPU usage."
-        )
+        );
+        if let Some((cpu, time)) = highest_cpu {
+            write!(
+                note,
+                " Highest observed host CPU usage was {:.1}% at {:.6} ms.",
+                f64::from(cpu) / 10.0,
+                time as f64 / 1e6
+            )
+            .expect("writing to a String cannot fail");
+        }
+        note
     } else {
         String::new()
     };
@@ -730,13 +747,41 @@ mod tests {
         let mut complete = host;
         complete.cpu_permille = Some(0);
         complete.memory_bytes = Some(4096);
-        for (rows, expected) in [
-            (vec![mark], None),
-            (vec![host, other, mark], None),
-            (vec![host, mark], Some((1, 1, 0))),
-            (vec![missing, mark], Some((1, 0, 0))),
-            (vec![complete, mark], Some((1, 1, 1))),
-            (vec![complete, memory_only, mark], Some((2, 1, 2))),
+        let high = Record {
+            t_ns: -1,
+            cpu_permille: Some(873),
+            ..host
+        };
+        let equal = Record { t_ns: -1, ..host };
+        for (rows, expected, highest) in [
+            (vec![mark], None, None),
+            (vec![host, other, mark], None, None),
+            (
+                vec![host, mark],
+                Some((1, 1, 0)),
+                Some("25.0% at -0.000002 ms"),
+            ),
+            (vec![missing, mark], Some((1, 0, 0)), None),
+            (
+                vec![complete, mark],
+                Some((1, 1, 1)),
+                Some("0.0% at -0.000002 ms"),
+            ),
+            (
+                vec![complete, memory_only, mark],
+                Some((2, 1, 2)),
+                Some("0.0% at -0.000002 ms"),
+            ),
+            (
+                vec![host, high, mark],
+                Some((2, 2, 0)),
+                Some("87.3% at -0.000001 ms"),
+            ),
+            (
+                vec![host, equal, mark],
+                Some((2, 2, 0)),
+                Some("25.0% at -0.000002 ms"),
+            ),
         ] {
             let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
             for row in rows {
@@ -746,6 +791,13 @@ mod tests {
             let report = files(root).unwrap();
             let body = &report["report.md"];
             assert_eq!(body.contains("whole host"), expected.is_some());
+            assert_eq!(
+                body.contains("Highest observed host CPU usage"),
+                highest.is_some()
+            );
+            if let Some(reading) = highest {
+                assert!(body.contains(reading), "{body}");
+            }
             if let Some((total, cpu, memory)) = expected {
                 assert!(body.contains(&format!("CPU usage was available in {cpu} of {total}")));
                 assert!(body.contains(&format!("memory usage in {memory} of {total}")));
