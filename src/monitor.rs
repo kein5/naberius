@@ -564,6 +564,7 @@ fn save(
 enum MonitorLoss {
     Target,
     Subscription,
+    InvalidUpdate { line: usize, column: usize },
     Overflow,
 }
 
@@ -571,30 +572,33 @@ impl MonitorLoss {
     fn gap(&self, time: i64) -> Record {
         let op = match self {
             Self::Overflow => Op::Overflow,
-            Self::Target | Self::Subscription => Op::Lost,
+            Self::Target | Self::Subscription | Self::InvalidUpdate { .. } => Op::Lost,
         };
         // A pw-dump batch can yield zero or many events on the monitored path.
         Record::new(time, Kind::Gap, op, 0)
     }
 }
 
-fn monitor_stop(loss: Option<MonitorLoss>, interrupted: bool) -> Option<(Stop, u8, &'static str)> {
+fn monitor_stop(loss: Option<MonitorLoss>, interrupted: bool) -> Option<(Stop, u8, String)> {
     // A recorded loss takes precedence even if Ctrl+C arrives during shutdown.
     if let Some(loss) = loss {
         let message = match loss {
             MonitorLoss::Target => {
-                "The monitored target disappeared or was replaced. Run naberius doctor to select the current node"
+                "The monitored target disappeared or was replaced. Run naberius doctor to select the current node".into()
             }
+            MonitorLoss::InvalidUpdate { line, column } => format!(
+                "Invalid update from pw-dump at line {line}, column {column}. Run naberius doctor to check the PipeWire connection"
+            ),
             MonitorLoss::Subscription => {
-                "The pw-dump subscription ended. Run naberius doctor to check the PipeWire connection"
+                "The pw-dump subscription ended. Run naberius doctor to check the PipeWire connection".into()
             }
             MonitorLoss::Overflow => {
-                "The PipeWire notification queue filled. Retry when there are fewer audio changes"
+                "The PipeWire notification queue filled. Retry when there are fewer audio changes".into()
             }
         };
         Some((Stop::Disconnected, 1, message))
     } else if interrupted {
-        Some((Stop::Interrupted, 130, "interrupted"))
+        Some((Stop::Interrupted, 130, "interrupted".into()))
     } else {
         None
     }
@@ -870,9 +874,10 @@ pub fn diagnose(
                     recorder.push(event);
                 }
             }
-            Ok(Batch::InvalidJson { .. }) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                loss = Some(MonitorLoss::Subscription)
+            Ok(Batch::InvalidJson { line, column }) => {
+                loss = Some(MonitorLoss::InvalidUpdate { line, column })
             }
+            Err(mpsc::RecvTimeoutError::Disconnected) => loss = Some(MonitorLoss::Subscription),
             Err(_) => (),
         }
         let t = now();
@@ -944,12 +949,17 @@ mod tests {
         assert!(monitor_stop(None, false).is_none());
         assert!(matches!(
             monitor_stop(None, true),
-            Some((Stop::Interrupted, 130, "interrupted"))
+            Some((Stop::Interrupted, 130, message)) if message == "interrupted"
         ));
         for interrupted in [false, true] {
             for (loss, hint, op) in [
                 (MonitorLoss::Target, "target", Op::Lost),
                 (MonitorLoss::Subscription, "pw-dump", Op::Lost),
+                (
+                    MonitorLoss::InvalidUpdate { line: 8, column: 3 },
+                    "line 8, column 3",
+                    Op::Lost,
+                ),
                 (MonitorLoss::Overflow, "queue", Op::Overflow),
             ] {
                 assert_eq!(loss.gap(42), Record::new(42, Kind::Gap, op, 0));
