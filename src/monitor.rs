@@ -682,6 +682,28 @@ fn handle_mark(
     })
 }
 
+fn send_mark_reply(
+    mut stream: impl Write,
+    result: Result<MarkReply, (u8, String)>,
+) -> Result<(), (u8, String)> {
+    // Saving expired windows failed before recorder.mark could accept this request.
+    // Keep the detailed save error on the monitor side.
+    let (response, outcome) = match result {
+        Ok(reply) => (reply, Ok(())),
+        Err(error) => (
+            MarkReply::Rejected {
+                error: "Mark rejected. The monitor could not save an earlier mark. Check the naberius diagnose output before starting a new session.".to_owned(),
+            },
+            Err(error),
+        ),
+    };
+    // Serialize the small reply first to avoid a socket write per JSON token.
+    if let Ok(bytes) = serde_json::to_vec(&response) {
+        let _ = stream.write_all(&bytes);
+    }
+    outcome
+}
+
 fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> {
     let delta = total.checked_sub(old)?;
     let busy = delta.checked_sub(idle.checked_sub(prev_idle)?)?;
@@ -950,7 +972,7 @@ pub fn diagnose(
             }
             return Err((code, format!("{message}; saved marks {saved:?}")));
         }
-        if let Ok((mut stream, _)) = socket.listener.accept() {
+        if let Ok((stream, _)) = socket.listener.accept() {
             if socket_peercred(&stream).map_err(failed)?.uid != getuid() {
                 continue;
             }
@@ -958,11 +980,8 @@ pub fn diagnose(
             if !read_mark_request(&stream, deadline).unwrap_or(false) {
                 continue;
             }
-            let response = handle_mark(&mut recorder, now(), &out, identity, requested, saved)?;
-            // Serialize the small reply first to avoid a socket write per JSON token.
-            if let Ok(bytes) = serde_json::to_vec(&response) {
-                let _ = stream.write_all(&bytes);
-            }
+            let result = handle_mark(&mut recorder, now(), &out, identity, requested, saved);
+            send_mark_reply(stream, result)?;
         }
     }
 }
@@ -1234,16 +1253,22 @@ mod tests {
         recorder.mark(0).unwrap();
         recorder.mark(SECOND / 2).unwrap();
         let mut saved = vec![];
-        let (code, error) = save_windows(
+        let result = handle_mark(
             &mut recorder,
             SECOND + 1,
-            None,
             out,
             None,
             [-SECOND, SECOND],
             &mut saved,
-        )
-        .unwrap_err();
+        );
+        let mut reply = Vec::new();
+        let (code, error) = send_mark_reply(&mut reply, result).unwrap_err();
+        let (status, message) = read_mark_reply(reply.as_slice()).unwrap_err();
+        assert_eq!(status, 4, "{message}");
+        assert!(message.contains("Mark rejected"));
+        assert!(message.contains("earlier mark"));
+        assert!(!message.contains(out.to_str().unwrap()));
+        assert!(recorder.take(SECOND + 2, true).is_empty());
         assert_eq!(code, 1);
         assert!(error.contains("Could not save mark 1"));
         assert!(error.contains("already exists"), "{error}");
