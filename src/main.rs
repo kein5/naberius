@@ -67,13 +67,17 @@ fn main() -> ExitCode {
 fn run() -> io::Result<ExitCode> {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
+        Err(err) if !err.use_stderr() => {
+            // clap's exit() ignores write errors for help and version output.
+            err.print()?;
+            return Ok(ExitCode::SUCCESS);
+        }
         Err(err) => {
             // Parsing failed before clap could return the global flag.
-            if err.use_stderr()
-                && std::env::args_os()
-                    .skip(1)
-                    .take_while(|arg| arg != "--")
-                    .any(|arg| arg == "--json")
+            if std::env::args_os()
+                .skip(1)
+                .take_while(|arg| arg != "--")
+                .any(|arg| arg == "--json")
             {
                 writeln!(
                     io::stdout(),
