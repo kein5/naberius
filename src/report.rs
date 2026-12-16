@@ -905,7 +905,13 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     };
     // Skip staging for occupied paths, including dangling symlinks. A new
     // entry can still appear before publication, so keep persist_noclobber.
-    if out.symlink_metadata().is_ok() {
+    if let Ok(metadata) = out.symlink_metadata() {
+        if metadata.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "The output is a directory. Include a new ZIP file name (e.g. --out diagnostic.zip).",
+            ));
+        }
         return Err(occupied());
     }
     let parent = out.parent().unwrap_or(Path::new("."));

@@ -368,6 +368,35 @@ fn saved_capture() -> tempfile::TempDir {
     dir
 }
 
+#[test]
+fn report_explains_when_the_zip_destination_is_a_directory() {
+    let dir = saved_capture();
+    let destination = dir.path().join("PRIVATE-output");
+    std::fs::create_dir(&destination).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .current_dir(dir.path())
+        .args([
+            "report",
+            ".",
+            "--redact",
+            "--out",
+            "PRIVATE-output",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(
+        error.contains("directory") && error.contains("--out diagnostic.zip"),
+        "{error}"
+    );
+    assert!(!error.contains("PRIVATE"));
+    assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+    assert!(std::fs::read_dir(destination).unwrap().next().is_none());
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn failed_stdout_still_confirms_a_saved_zip_but_not_a_preview() {
