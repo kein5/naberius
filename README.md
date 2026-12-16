@@ -67,6 +67,8 @@ If the audio cuts out again, run the same mark command for each dropout. Even wh
 
 If `mark` says the mark may have been accepted, check the first terminal for `Saved mark` before retrying. The monitor can save a mark even if the reply never reaches you. Retrying can mark the same dropout twice, each time with a different timestamp.
 
+If `mark` says the monitor could not save an earlier mark, the new mark was rejected (exit status `4`). Check the `diagnose` terminal for the save error and the IDs it did save. Start a new session with a fresh output directory.
+
 With four windows still open, `mark` rejects the next request and exits with status `4`. In JSON output, the `error` field contains `four windows already open`. The request isn't queued. Wait for the next `Saved mark` before marking another dropout. Each new mark uses its own timestamp.
 
 **3. Review the report.** For a single dropout, wait for `Saved mark 1` in the first terminal, then press <kbd>Ctrl</kbd>+<kbd>C</kbd> there. Preview the redacted report before deciding what to share.
