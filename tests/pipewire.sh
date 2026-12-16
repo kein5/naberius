@@ -209,14 +209,16 @@ test "$status" = 130
 pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
 check_audio_state
 "$bin" report "$out/default/1" --redact --out "$out/default.zip"
-unzip -p "$out/default.zip" timeline.csv | awk -F, '
+report=$(unzip -p "$out/default.zip" report.md)
+unzip -p "$out/default.zip" timeline.csv | awk -F, -v report="$report" '
   $2=="default" && $6=="snapshot" { original=$5 }
   $2=="link" && $6=="snapshot" { connected=$4 }
   $2=="link" && ($6=="add" || $6=="remove") { rewired=1 }
   $2=="default" && $6=="change" && $1>0 { changes++; previous=$4; current=$5 }
   END {
     exit !(original!="" && connected!="" && original!=connected && !rewired &&
-           changes==1 && previous==original && current==connected)
+           changes==1 && previous==original && current==connected &&
+           index(report, "The default input reference changed from " previous " to " current "."))
   }'
 
 # Compare notification times in the shared ZIP, independent of scheduling delays.
