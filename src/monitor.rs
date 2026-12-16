@@ -80,19 +80,23 @@ fn session_directory(create: bool) -> io::Result<PathBuf> {
         return Err(io::Error::other("XDG_RUNTIME_DIR must be an absolute path"));
     }
     let path = runtime.join("naberius");
-    if create
-        && let Err(e) = fs::DirBuilder::new().mode(0o700).create(&path)
-        && e.kind() != io::ErrorKind::AlreadyExists
-    {
-        return Err(e);
-    }
-    let meta = path.symlink_metadata().map_err(|err| {
-        if err.kind() == io::ErrorKind::NotFound && !runtime.is_dir() {
+    let session_error = |err: io::Error| {
+        // A missing child under a valid runtime directory just means no session.
+        if err.kind() == io::ErrorKind::NotADirectory
+            || (err.kind() == io::ErrorKind::NotFound && !runtime.is_dir())
+        {
             io::Error::other("XDG_RUNTIME_DIR must point to an existing directory")
         } else {
             err
         }
-    })?;
+    };
+    if create
+        && let Err(e) = fs::DirBuilder::new().mode(0o700).create(&path)
+        && e.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(session_error(e));
+    }
+    let meta = path.symlink_metadata().map_err(session_error)?;
     if !meta.is_dir() || meta.uid() != getuid().as_raw() || meta.mode() & 0o777 != 0o700 {
         return Err(io::Error::other("unsafe session directory"));
     }
