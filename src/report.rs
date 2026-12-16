@@ -489,7 +489,8 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
             "Could not create the ZIP ({kind}). Choose a path with --out in an existing directory where you can write."
         ))
     })?;
-    let mut zip = ZipWriter::new(BufWriter::new(&mut temp));
+    // Write through File so I/O errors omit the private staging path.
+    let mut zip = ZipWriter::new(BufWriter::new(temp.as_file_mut()));
     let mut entries = vec![];
     for (name, body) in files {
         zip.start_file(
