@@ -62,9 +62,12 @@ impl Graph {
                             .iter()
                             .rfind(|v| v["subject"] == 0 && v["key"] == "default.audio.source")
                     {
-                        self.default_input = source["value"]["name"]
-                            .as_str()
-                            .map(|name| (id, name.to_owned()));
+                        if let Some(name) = source["value"]["name"].as_str() {
+                            self.default_input = Some((id, name.to_owned()));
+                        } else {
+                            // A previous owner can still send a late key removal.
+                            self.clear_default_owner(id);
+                        }
                     }
                     continue;
                 }
@@ -561,6 +564,29 @@ mod tests {
         )]);
         assert!(graph.doctor(None)["default_input"].is_null());
         assert_eq!(graph.changes(8, 7, false)[0].op, Op::Remove);
+    }
+
+    #[test]
+    fn only_the_current_metadata_owner_can_clear_the_default_input() {
+        let mut graph = Graph::default();
+        let update = |id, value: Value| {
+            json!({
+                "id":id,"type":"PipeWire:Interface:Metadata","props":{"metadata.name":"default"},
+                "metadata":[{"subject":0,"key":"default.audio.source","value":value}]
+            })
+        };
+        graph.update(vec![update(31, json!({"name":"first"}))]);
+        graph.changes(8, 0, true);
+        graph.update(vec![update(32, json!({"name":"second"}))]);
+        assert_eq!(graph.changes(8, 1, false)[0].op, Op::Change);
+
+        graph.update(vec![update(31, Value::Null)]);
+        assert_eq!(graph.doctor(None)["default_input"], "second");
+        assert!(graph.changes(8, 2, false).is_empty());
+
+        graph.update(vec![update(32, Value::Null)]);
+        assert!(graph.doctor(None)["default_input"].is_null());
+        assert_eq!(graph.changes(8, 3, false)[0].op, Op::Remove);
     }
 
     #[test]
