@@ -660,6 +660,28 @@ fn save_windows(
     Ok(())
 }
 
+fn handle_mark(
+    recorder: &mut Recorder,
+    t: i64,
+    out: &Path,
+    identity: Option<u64>,
+    requested: [i64; 2],
+    saved: &mut Vec<u64>,
+) -> Result<MarkReply, (u8, String)> {
+    // A window can finish while the socket request is being read. Use the
+    // same timestamp for the inclusive cutoff and the new mark.
+    save_windows(recorder, t, None, out, identity, requested, saved)?;
+    Ok(match recorder.mark(t) {
+        Ok(id) => MarkReply::Accepted {
+            mark_id: id,
+            requested_ns: requested,
+        },
+        Err(reason) => MarkReply::Rejected {
+            error: reason.to_owned(),
+        },
+    })
+}
+
 fn cpu_permille(old: u64, prev_idle: u64, total: u64, idle: u64) -> Option<u16> {
     let delta = total.checked_sub(old)?;
     let busy = delta.checked_sub(idle.checked_sub(prev_idle)?)?;
@@ -936,16 +958,7 @@ pub fn diagnose(
             if !read_mark_request(&stream, deadline).unwrap_or(false) {
                 continue;
             }
-            let m = now();
-            let response = match recorder.mark(m) {
-                Ok(id) => MarkReply::Accepted {
-                    mark_id: id,
-                    requested_ns: requested,
-                },
-                Err(reason) => MarkReply::Rejected {
-                    error: reason.to_owned(),
-                },
-            };
+            let response = handle_mark(&mut recorder, now(), &out, identity, requested, saved)?;
             // Serialize the small reply first to avoid a socket write per JSON token.
             if let Ok(bytes) = serde_json::to_vec(&response) {
                 let _ = stream.write_all(&bytes);
@@ -1016,6 +1029,39 @@ mod tests {
                 message == REQUEST
             );
         }
+    }
+
+    #[test]
+    fn mark_request_can_outlast_the_oldest_open_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut recorder = Recorder::new(0, SECOND, SECOND);
+        for t in 0..4 {
+            recorder.mark(t).unwrap();
+        }
+        let mut saved = Vec::new();
+        let mut request = |t| {
+            handle_mark(
+                &mut recorder,
+                t,
+                dir.path(),
+                None,
+                [-SECOND, SECOND],
+                &mut saved,
+            )
+            .unwrap()
+        };
+        assert!(matches!(request(SECOND), MarkReply::Rejected { .. }));
+        assert!(matches!(
+            request(SECOND + 1),
+            MarkReply::Accepted { mark_id: 5, .. }
+        ));
+        assert_eq!(saved, [1]);
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(dir.path().join("1/manifest.json")).unwrap()).unwrap();
+        assert_eq!(manifest["stop"], "complete");
+        let pending = recorder.take(SECOND + 2, true);
+        assert_eq!(pending.len(), 4);
+        assert_eq!(pending.last().unwrap().mark, SECOND + 1);
     }
 
     #[test]
