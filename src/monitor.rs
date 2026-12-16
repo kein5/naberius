@@ -563,25 +563,11 @@ fn read_batches(reader: impl Read, tx: mpsc::SyncSender<Vec<Value>>, overflow: &
     }
 }
 
-pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::Outcome {
-    let requested = [-i64::from(before) * SECOND, i64::from(after) * SECOND];
-    let interrupted = Arc::new(AtomicBool::new(false));
-    let signal = interrupted.clone();
-    ctrlc::set_handler(move || signal.store(true, Relaxed)).map_err(failed)?;
-    let mut child = Monitor(
-        pw_dump_command()
-            .args(["-m", "-N"])
-            // Let diagnose handle terminal Ctrl+C and reap pw-dump after saving windows.
-            .process_group(0)
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(pw_dump_error)?,
-    );
-    let reader = BufReader::new(child.0.stdout.take().unwrap());
-    let (tx, rx) = mpsc::sync_channel(32);
-    let overflow = Arc::new(AtomicBool::new(false));
-    let reader_overflow = overflow.clone();
-    thread::spawn(move || read_batches(reader, tx, &reader_overflow));
+fn initial_graph(
+    rx: &mpsc::Receiver<Vec<Value>>,
+    interrupted: &AtomicBool,
+    overflow: &AtomicBool,
+) -> Result<Graph, (u8, String)> {
     let mut graph = Graph::default();
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -602,10 +588,38 @@ pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::O
                 ));
             }
         };
-        if graph.update(batch) {
-            break;
+        let ready = graph.update(batch);
+        if overflow.load(Relaxed) {
+            return Err(precondition(
+                "The PipeWire notification queue filled during startup. Please retry when there are fewer audio changes.",
+            ));
+        }
+        if ready {
+            return Ok(graph);
         }
     }
+}
+
+pub fn diagnose(target: String, before: u8, after: u8, out: PathBuf) -> crate::Outcome {
+    let requested = [-i64::from(before) * SECOND, i64::from(after) * SECOND];
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let signal = interrupted.clone();
+    ctrlc::set_handler(move || signal.store(true, Relaxed)).map_err(failed)?;
+    let mut child = Monitor(
+        pw_dump_command()
+            .args(["-m", "-N"])
+            // Let diagnose handle terminal Ctrl+C and reap pw-dump after saving windows.
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .spawn()
+            .map_err(pw_dump_error)?,
+    );
+    let reader = BufReader::new(child.0.stdout.take().unwrap());
+    let (tx, rx) = mpsc::sync_channel(32);
+    let overflow = Arc::new(AtomicBool::new(false));
+    let reader_overflow = overflow.clone();
+    thread::spawn(move || read_batches(reader, tx, &reader_overflow));
+    let mut graph = initial_graph(&rx, &interrupted, &overflow)?;
     let Some(id) = graph.unique_target(&target) else {
         return Err(precondition(graph.doctor(Some(&target))));
     };
@@ -821,6 +835,24 @@ mod tests {
         assert!(!overflow.load(Relaxed));
         assert_eq!(rx.recv().unwrap(), vec![json!({"id":8,"info":null})]);
         assert!(rx.recv().is_err());
+    }
+
+    #[test]
+    fn startup_rejects_a_usable_snapshot_if_the_next_update_was_dropped() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let overflow = AtomicBool::new(false);
+        let input =
+            br#"[{"id":8,"type":"PipeWire:Interface:Node","info":{"props":{"object.serial":41}}}]
+                        [{"id":8,"info":null}]"#;
+        read_batches(input.as_slice(), tx, &overflow);
+        let Err((code, message)) = initial_graph(&rx, &AtomicBool::new(false), &overflow) else {
+            panic!("accepted stale registry state");
+        };
+        assert_eq!(code, 4);
+        assert!(
+            message.contains("queue") && message.contains("retry"),
+            "{message}"
+        );
     }
 
     #[test]
