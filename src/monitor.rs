@@ -400,7 +400,14 @@ fn save(
 ) -> io::Result<()> {
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(out)?;
+        .tempdir_in(out)
+        .map_err(|err| {
+            // tempfile includes the private staging path in its diagnostic.
+            let kind = err.kind();
+            io::Error::new(kind, format!(
+                "could not create a temporary directory ({kind}). Check that the --out directory still exists and is writable."
+            ))
+        })?;
     let mut gaps = 0;
     let mut writer = BufWriter::new(fs::File::create_new(temp.path().join("events.jsonl"))?);
     for event in w.events {
@@ -809,6 +816,31 @@ mod tests {
                 .unwrap()
                 .contains("lost events is unknown")
         );
+    }
+
+    #[test]
+    fn missing_output_directory_does_not_expose_the_mark_staging_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("PRIVATE");
+        let mut recorder = Recorder::new(0, SECOND, SECOND);
+        recorder.mark(0).unwrap();
+        let mut saved = vec![];
+        let (code, error) = save_windows(
+            &mut recorder,
+            SECOND + 1,
+            None,
+            &out,
+            None,
+            [-SECOND, SECOND],
+            &mut saved,
+        )
+        .unwrap_err();
+        assert_eq!(code, 1);
+        assert!(error.contains("Could not save mark 1"));
+        assert!(!error.contains("PRIVATE"), "{error}");
+        assert!(error.contains("--out"), "{error}");
+        assert!(saved.is_empty());
+        assert!(!out.exists());
     }
 
     #[test]
