@@ -325,7 +325,7 @@ fn stdout_write_failures_return_exit_code_one() {
 }
 
 #[test]
-fn preview_summarizes_shared_files_and_exclusions_before_their_contents() {
+fn report_summaries_match_the_preview_and_exported_files() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("manifest.json"),
@@ -356,10 +356,41 @@ fn preview_summarizes_shared_files_and_exclusions_before_their_contents() {
     for item in excluded {
         assert!(summary.contains(item.as_str().unwrap()));
     }
-    for (name, content) in json["result"]["files"].as_object().unwrap() {
+    let files = json["result"]["files"].as_object().unwrap();
+    for (name, content) in files {
         let body = content.as_str().unwrap();
         assert!(summary.contains(&format!("{name} ({} bytes)", body.len())));
         assert!(text.contains(&format!("--- {name} ---\n{body}")));
+    }
+
+    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+        .current_dir(dir.path())
+        .args([
+            "report",
+            ".",
+            "--redact",
+            "--out",
+            "PRIVATE-report.zip",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let export: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(export["schema_version"], 1);
+    assert!(!export.to_string().contains("PRIVATE"));
+    let entries = export["result"]["entries"].as_array().unwrap();
+    let file = std::fs::File::open(dir.path().join("PRIVATE-report.zip")).unwrap();
+    let mut archive = zip::ZipArchive::new(file).unwrap();
+    assert_eq!(archive.len(), 3);
+    assert_eq!(entries.len(), archive.len());
+    assert_eq!(files.len(), archive.len());
+    for (name, content) in files {
+        let mut entry = archive.by_name(name).unwrap();
+        let expected = serde_json::json!({"name":name,"bytes":entry.size()});
+        assert!(entries.contains(&expected), "{entries:?}");
+        let body = std::io::read_to_string(&mut entry).unwrap();
+        assert_eq!(body, content.as_str().unwrap(), "{name}");
     }
 }
 
