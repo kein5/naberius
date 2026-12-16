@@ -259,7 +259,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut mark_position = None;
     let mut gaps = 0u64;
     let mut overflow_gaps = 0u64;
-    let mut nearest_gap_ns: Option<i64> = None;
+    let mut nearest_gap: Option<(i64, Op)> = None;
     // At most 65,536 rows can contribute a u64 count each.
     let mut known_losses = 0u128;
     let mut unknown_loss = false;
@@ -357,8 +357,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             (Kind::Gap, Op::Lost | Op::Overflow) => {
                 gaps += 1;
                 overflow_gaps += u64::from(r.op == Op::Overflow);
-                if nearest_gap_ns.is_none_or(|t| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
-                    nearest_gap_ns = Some(r.t_ns);
+                if nearest_gap.is_none_or(|(t, _)| r.t_ns.unsigned_abs() < t.unsigned_abs()) {
+                    nearest_gap = Some((r.t_ns, r.op));
                 }
                 if let Some(lost) = r.lost {
                     known_losses += u128::from(lost);
@@ -561,8 +561,8 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
         ));
     }
-    let link_note = match (removed, added, nearest_gap_ns, removal, addition) {
-        (_, _, Some(time), _, _) => {
+    let link_note = match (removed, added, nearest_gap, removal, addition) {
+        (_, _, Some((time, op)), _, _) => {
             let lost_gaps = gaps - overflow_gaps;
             let total = match (unknown_loss, known_losses) {
                 (false, n) => n.to_string(),
@@ -571,8 +571,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 (true, n) => format!("unknown. At least {n} events were lost"),
             };
             format!(
-                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {:.6} ms in timeline.csv. Gaps prevent a reliable link interval estimate.",
-                time as f64 / 1e6
+                "\n\nGap rows by operation (`overflow` {overflow_gaps}, `lost` {lost_gaps}). The total number of lost events is {total}. The gap row nearest the mark is at {:.6} ms (`{}`) in timeline.csv. Gaps prevent a reliable link interval estimate.",
+                time as f64 / 1e6,
+                json!(op).as_str().unwrap()
             )
         }
         (1, 1, None, Some(old), Some(new))
@@ -1655,11 +1656,11 @@ mod tests {
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let before = Record::new(-2, Kind::Gap, Op::Overflow, 0);
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        for (time, expected) in [
-            (0, "0.000000"),
-            (1, "0.000001"),
-            (2, "-0.000002"),
-            (3, "-0.000002"),
+        for (time, expected, op) in [
+            (0, "0.000000", "lost"),
+            (1, "0.000001", "lost"),
+            (2, "-0.000002", "overflow"),
+            (3, "-0.000002", "overflow"),
         ] {
             let mut after = Record::new(time, Kind::Gap, Op::Lost, 0);
             after.seq = 1;
@@ -1667,7 +1668,9 @@ mod tests {
             fs::write(root.join("events.jsonl"), rows).unwrap();
             let report = &files(root).unwrap()["report.md"];
             assert!(
-                report.contains(&format!("gap row nearest the mark is at {expected} ms")),
+                report.contains(&format!(
+                    "gap row nearest the mark is at {expected} ms (`{op}`)"
+                )),
                 "{report}"
             );
         }
