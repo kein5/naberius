@@ -756,7 +756,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         if let Some(time) = active_after_error {
             write!(
                 note,
-                " The first subsequent active state for A{alias} was recorded at {:.6} ms.",
+                " The first subsequent active state for A{alias} was recorded at {:.6} ms. An active state alone cannot confirm that audio resumed.",
                 time as f64 / 1e6
             )
             .expect("writing to a String cannot fail");
@@ -787,7 +787,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         (
             "No link removal was recorded in this window. The cause remains unknown.",
             if active_after_error.is_some() {
-                "Compare the error and active rows in timeline.csv with the mark. An active state alone cannot confirm that audio resumed."
+                "Compare the error and active rows in timeline.csv with the mark."
             } else if removed_after_error.is_some() {
                 "Compare the node's removal with the mark in timeline.csv. A node can leave the monitored path while still present in PipeWire."
             } else if first_path_error.is_some() {
@@ -1586,6 +1586,20 @@ mod tests {
                 ..error
             };
             let middle = Record { t_ns: -2, ..active };
+            // Keep the caveat when a later event takes priority in the next check.
+            for later in [
+                Record::new(-1, Kind::Link, Op::Remove, 99),
+                Record::new(-1, Kind::Gap, Op::Lost, 0),
+            ] {
+                manifest["gaps"] = json!(u64::from(later.kind == Kind::Gap));
+                fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+                let rows = [error, middle, later, mark]
+                    .map(|r| json!(r).to_string())
+                    .join("\n");
+                fs::write(root.join("events.jsonl"), rows).unwrap();
+                let body = &files(root).unwrap()["report.md"];
+                assert!(body.contains("An active state alone cannot confirm that audio resumed."));
+            }
             for (row, expected) in [
                 (middle, Some("-0.000002")),
                 (
@@ -1644,6 +1658,12 @@ mod tests {
                         "The first subsequent active state for A1 was recorded at {time} ms."
                     )));
                 }
+                assert_eq!(
+                    body.matches("An active state alone cannot confirm that audio resumed.")
+                        .count(),
+                    usize::from(expected.is_some()),
+                    "{row:?}"
+                );
                 let removed = row.op == Op::Remove && row.generation == error.generation;
                 assert_eq!(
                     body.contains("A1 left the monitored path at -0.000002 ms"),
