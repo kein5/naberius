@@ -390,7 +390,11 @@ fn diagnose_preserves_existing_outputs_and_explains_how_to_retry() {
         ("cuts/saved", "new directory"),
         ("missing/cuts", "existing parent directory"),
         ("PRIVATE-loop/cuts", "symbolic link"),
-        ("cuts/saved/nested", "existing parent directory"),
+        ("cuts/saved/nested", "uses a file as a parent directory"),
+        (
+            "cuts/saved/PRIVATE/nested",
+            "uses a file as a parent directory",
+        ),
     ];
     // Root can create directories despite the missing write bits.
     if !rustix::process::geteuid().is_root() {
