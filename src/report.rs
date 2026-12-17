@@ -307,6 +307,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut nearest_default: Option<(Record, usize)> = None;
     let mut first_path_error = None;
     let mut tracked_object = None;
+    let mut tracking_break_line: Option<usize> = None;
     let mut active_after_error = None;
     let mut removed_after_error = None;
     let mut removal = None;
@@ -646,12 +647,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         } else if let Some(error) = &tracked_object {
             if r.kind == Kind::Gap || r.epoch != error.epoch {
                 tracked_object = None;
+                tracking_break_line = Some(index + 2);
             } else if r.kind == error.kind && r.object_id == error.object_id {
                 if r.generation == error.generation && r.op == Op::Remove {
                     removed_after_error = Some((r.t_ns, index + 2));
-                }
-                if r.generation != error.generation || r.op != Op::Change {
                     tracked_object = None;
+                } else if r.generation != error.generation || r.op != Op::Change {
+                    tracked_object = None;
+                    tracking_break_line = Some(index + 2);
                 } else if r.state == Some(State::Active) {
                     active_after_error = Some((r.t_ns, index + 2));
                     tracked_object = None;
@@ -1008,6 +1011,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 " No later active state for A{alias} was recorded in this window."
             )
             .expect("writing to a String cannot fail");
+        } else if let Some(line) = tracking_break_line {
+            write!(
+                note,
+                " Starting at line {line} of timeline.csv, the recording cannot track the same object continuously after the error."
+            )
+            .expect("writing to a String cannot fail");
         }
         note
     } else {
@@ -1038,7 +1047,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             } else if tracked_object.is_some() {
                 "Check the error rows in timeline.csv against the mark. If the app is still using audio, run `naberius doctor` to check the current state."
             } else if first_path_error.is_some() {
-                "Check the error rows in timeline.csv against the mark. The recording cannot track the same object continuously after the error."
+                "Check the error rows in timeline.csv against the mark."
             } else if !has_link {
                 if default_updates > 0 {
                     default_hint = " Check whether the app follows the default input or uses a specific device.";
@@ -2207,6 +2216,7 @@ mod tests {
                     "{body}"
                 );
                 assert!(body.contains("check the current state"));
+                assert!(!body.contains("cannot track the same object"), "{body}");
             }
             // Keep the caveat when a later event takes priority in the next check.
             for later in [
@@ -2221,7 +2231,34 @@ mod tests {
                 fs::write(root.join("events.jsonl"), rows).unwrap();
                 let body = &files(root).unwrap()["report.md"];
                 assert!(body.contains("An active state alone cannot confirm that audio resumed."));
+                assert!(!body.contains("cannot track the same object"), "{body}");
             }
+            let idle = Record {
+                state: Some(State::Idle),
+                ..middle
+            };
+            let replaced = Record {
+                generation: 2,
+                ..active
+            };
+            let gap = Record {
+                seq: 1,
+                ..Record::new(-1, Kind::Gap, Op::Lost, 0)
+            };
+            manifest["gaps"] = json!(1);
+            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+            let rows = [error, idle, replaced, gap, mark]
+                .map(|r| json!(r).to_string())
+                .join("\n");
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            let body = &files(root).unwrap()["report.md"];
+            assert!(
+                body.contains(
+                    " Starting at line 4 of timeline.csv, the recording cannot track the same object continuously after the error."
+                ),
+                "{body}"
+            );
+            assert_eq!(body.matches("cannot track the same object").count(), 1);
             for (row, expected) in [
                 (middle, Some(("-0.000002", 3))),
                 (
@@ -2260,6 +2297,13 @@ mod tests {
                     },
                     None,
                 ),
+                (
+                    Record {
+                        op: Op::Add,
+                        ..middle
+                    },
+                    None,
+                ),
                 (Record { epoch: 2, ..middle }, None),
                 (Record::new(-2, Kind::Gap, Op::Lost, 0), None),
             ] {
@@ -2290,9 +2334,24 @@ mod tests {
                 if row.op == Op::Change
                     && (row.generation != error.generation || row.epoch != error.epoch)
                 {
-                    assert!(body.contains("cannot track the same object continuously"));
+                    assert!(
+                        body.contains("Check the error rows in timeline.csv against the mark.")
+                    );
                 }
                 let removed = row.op == Op::Remove && row.generation == error.generation;
+                let tracking_broken = expected.is_none() && !removed;
+                assert_eq!(
+                    body.contains(
+                        " Starting at line 3 of timeline.csv, the recording cannot track the same object continuously after the error."
+                    ),
+                    tracking_broken,
+                    "{row:?}"
+                );
+                assert_eq!(
+                    body.matches("cannot track the same object").count(),
+                    usize::from(tracking_broken),
+                    "{row:?}"
+                );
                 assert_eq!(
                     body.contains("A1 left the monitored path at -0.000002 ms"),
                     removed,
