@@ -881,6 +881,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             }
             _ => String::new(),
         };
+        let order_note = if update.t_ns == 0 {
+            let side = if line < mark_line { "before" } else { "after" };
+            format!(" This row appears {side} the reference mark in the CSV.")
+        } else {
+            String::new()
+        };
         let updates = count(default_updates, "update");
         let split = if default_updates > 1 {
             let before = default_updates - default_updates_after_mark;
@@ -891,7 +897,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             String::new()
         };
         format!(
-            "\n\nThe timeline records {updates} to the default input reference.{split} The recorded update nearest the mark was at {} ms on line {line} of timeline.csv.{transition} Default input records alone do not establish which input the application used.",
+            "\n\nThe timeline records {updates} to the default input reference.{split} The recorded update nearest the mark was at {} ms on line {line} of timeline.csv.{order_note}{transition} Default input records alone do not establish which input the application used.",
             milliseconds(update.t_ns)
         )
     } else {
@@ -2536,6 +2542,10 @@ mod tests {
                 )),
                 "{report}"
             );
+            assert!(
+                !report.contains("the reference mark in the CSV"),
+                "{report}"
+            );
         }
     }
 
@@ -2565,6 +2575,17 @@ mod tests {
                 }
                 drop(events);
                 let report = &files(root).unwrap()["report.md"];
+                let (line, side) = if before == 0 {
+                    (5, "after")
+                } else {
+                    (4, "before")
+                };
+                assert!(
+                    report.contains(&format!(
+                        "on line {line} of timeline.csv. This row appears {side} the reference mark in the CSV. The default input reference was removed."
+                    )),
+                    "{report}"
+                );
                 if total == 1 {
                     assert!(report.contains("1 update to the default input reference"));
                     assert!(!report.contains("Updates in timeline order"));

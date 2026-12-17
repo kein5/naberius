@@ -130,7 +130,9 @@ If the window has no gaps and contains multiple link additions or multiple remov
 
 When the report highlights one addition or removal, it shows the known endpoint aliases and names any missing endpoint. A blank `from` means the source is unknown. A blank `to` means the destination is unknown.
 
-To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order. When there are multiple updates, the report counts how many appear before and after the reference mark in `timeline.csv`. It uses row order for matching timestamps and excludes snapshots. These counts describe updates to the default input reference, even if the app kept using the same device.
+To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order. When the update and mark share a timestamp, the report tells you which row comes first in the CSV.
+
+When there are multiple updates, the report counts how many appear before and after the reference mark in `timeline.csv`. It uses row order for matching timestamps and excludes snapshots. These counts describe updates to the default input reference, even if the app kept using the same device.
 
 For a `default` addition, look in `to` for the new input. For a removal, look in `from` for the previous input. If that field is blank on the update nearest the mark, `report.md` says the recording could not identify the node.
 
