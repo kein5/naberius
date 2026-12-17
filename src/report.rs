@@ -136,6 +136,12 @@ fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
             format!("Invalid UTF-8 in manifest.json at line {line}, byte {byte}"),
         )
     })?;
+    if input.trim_start().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "manifest.json is blank. Check that the capture was fully saved or copied.",
+        ));
+    }
     let unsupported = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -1333,11 +1339,18 @@ mod tests {
         .to_string();
         let mark = serde_json::to_string(&Record::new(0, Kind::Mark, Op::Dropout, 1)).unwrap();
         for (header, tail, expected) in [
-            ("", "", "Incomplete JSON in manifest.json at line 1"),
+            ("", "", "manifest.json is blank"),
+            ("  ", "", "manifest.json is blank"),
+            (" \t\r\n\r\n", "", "manifest.json is blank"),
             (
                 "{\n\"SECRET",
                 "",
                 "Incomplete JSON in manifest.json at line 2",
+            ),
+            (
+                " \r\n{\n\"SECRET",
+                "",
+                "Incomplete JSON in manifest.json at line 3",
             ),
             (
                 manifest.as_str(),
