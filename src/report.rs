@@ -748,9 +748,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 milliseconds(link.t_ns)
             )
             .unwrap();
-            if repeated {
-                note.push_str(" Compare the endpoints to check which links changed.");
-            }
+            note.push_str(match (link.from, link.to) {
+                (None, Some(_)) => " The link source is unknown.",
+                (Some(_), None) => " The link destination is unknown.",
+                (None, None) => " Both link endpoints are unknown.",
+                (Some(_), Some(_)) if repeated => {
+                    " Compare the endpoints to check which links changed."
+                }
+                (Some(_), Some(_)) => "",
+            });
             note
         }
         (1, 1, None, Some(old), Some(new)) if separate_epochs => format!(
@@ -1030,7 +1036,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             if separate_epochs {
                 "Repeat the capture in one continuous monitoring session to compare link endpoints."
             } else {
-                "Compare the removed link endpoints with any new links and default input changes in timeline.csv."
+                "Compare the removed link rows with any new links and default input changes in timeline.csv. Use endpoint aliases when available."
             },
         )
     } else {
@@ -1869,61 +1875,58 @@ mod tests {
         let lines = |removed: usize, added: usize| {
             format!(" {pair_lines} {removed} and the addition is on line {added}.")
         };
-        let single = report(&[remove, mark]);
-        assert!(
-            single.contains(
-                "a link removal from A2 to A3 at -800.000000 ms on line 2 of timeline.csv."
+        for (from, to, endpoints, note) in [
+            (Some(4), Some(5), " from A2 to A3", ""),
+            (None, Some(5), " to A2", " The link source is unknown."),
+            (
+                Some(4),
+                None,
+                " from A2",
+                " The link destination is unknown.",
             ),
-            "{single}"
-        );
-        assert!(!single.contains("observed interval"));
-        assert!(!single.contains(pair_lines));
-        let single = report(&[mark, add]);
-        assert!(
-            single.contains(
-                "a link addition from A2 to A3 at 0.000001 ms on line 3 of timeline.csv."
-            ),
-            "{single}"
-        );
-        assert!(!single.contains("observed interval"));
-        assert!(!single.contains(pair_lines));
-        let partial = report(&[mark, Record { from: None, ..add }]);
-        assert!(
-            partial.contains("a link addition to A2 at 0.000001 ms on line 3 of timeline.csv.")
-        );
-        let partial = report(&[Record { to: None, ..remove }, mark]);
-        assert!(
-            partial.contains("a link removal from A2 at -800.000000 ms on line 2 of timeline.csv.")
-        );
-        let unresolved = report(&[
-            mark,
-            Record {
-                from: None,
-                to: None,
-                ..add
-            },
-        ]);
-        assert!(unresolved.contains("a link addition at 0.000001 ms on line 3 of timeline.csv."));
+            (None, None, "", " Both link endpoints are unknown."),
+        ] {
+            let removed = Record { from, to, ..remove };
+            let added = Record { from, to, ..add };
+            for (rows, action, position) in [
+                ([removed, mark], "removal", "-800.000000 ms on line 2"),
+                ([mark, added], "addition", "0.000001 ms on line 3"),
+            ] {
+                let single = report(&rows);
+                let expected =
+                    format!("a link {action}{endpoints} at {position} of timeline.csv.{note}\n");
+                assert!(single.contains(&expected), "{single}");
+                assert!(!single.contains("observed interval"));
+                assert!(!single.contains(pair_lines));
+            }
+        }
         assert!(!report(&[remove, gap, mark]).contains("a link removal from"));
         let near = Record {
             t_ns: -1,
             object_id: 7,
             ..remove
         };
-        for (from, to, endpoints) in [
-            (Some(4), Some(5), " from A2 to A3"),
-            (Some(6), Some(8), " from A5 to A6"),
-            (Some(6), None, " from A5"),
-            (None, Some(6), " to A5"),
-            (None, None, ""),
+        let compare = " Compare the endpoints to check which links changed.";
+        for (from, to, endpoints, note) in [
+            (Some(4), Some(5), " from A2 to A3", compare),
+            (Some(6), Some(8), " from A5 to A6", compare),
+            (
+                Some(6),
+                None,
+                " from A5",
+                " The link destination is unknown.",
+            ),
+            (None, Some(6), " to A5", " The link source is unknown."),
+            (None, None, "", " Both link endpoints are unknown."),
         ] {
             let near = Record { from, to, ..near };
             for op in [Op::Add, Op::Remove] {
                 let repeated = report(&[remove, near, mark, Record { op, ..add }]);
                 let expected = format!(
-                    "nearest the mark was the removal of A4{endpoints} at -0.000001 ms on line 3 of timeline.csv."
+                    "nearest the mark was the removal of A4{endpoints} at -0.000001 ms on line 3 of timeline.csv.{note}\n"
                 );
                 assert!(repeated.contains(&expected), "{repeated}");
+                assert!(repeated.contains("Use endpoint aliases when available."));
                 assert!(!repeated.contains("observed interval"));
                 assert!(!repeated.contains(pair_lines));
             }
