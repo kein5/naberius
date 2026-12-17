@@ -696,6 +696,42 @@ fn check_dump_timeout(stall: &str) {
 }
 
 #[test]
+fn explicit_missing_session_never_contacts_the_only_running_monitor() {
+    use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("naberius");
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let bind = |id| UnixListener::bind(dir.join(format!("{id}.sock"))).unwrap();
+    let monitor = bind(2);
+    monitor.set_nonblocking(true).unwrap();
+    drop(bind(3));
+    for (id, hint) in [
+        ("4294967295", "--session 4294967295"),
+        ("3", "Session 3 refused the connection"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .env("XDG_RUNTIME_DIR", root.path())
+            .args(["mark", "--event", "dropout", "--session", id, "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap();
+        assert!(
+            error.contains("No mark was sent") && error.contains(hint),
+            "{error}"
+        );
+        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+        assert!(payload.get("result").is_none());
+        assert!(payload.get("available_session_ids").is_none());
+        assert_eq!(
+            monitor.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
+}
+
+#[test]
 fn ambiguous_mark_lists_session_ids_without_sending_a_request() {
     use std::io::Read;
     use std::os::unix::{fs::DirBuilderExt, net::UnixListener};
