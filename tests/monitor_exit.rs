@@ -29,8 +29,9 @@ fn idle_subscription() -> (tempfile::TempDir, Child, UnixStream) {
     let monitor = cli()
         .current_dir(root.path())
         .env("XDG_RUNTIME_DIR", root.path())
-        .args(["diagnose", "--target", "app", "--out", "cuts"])
+        .args(["diagnose", "--target", "app", "--out", "cuts", "--json"])
         .stdin(OwnedFd::from(input))
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
@@ -58,6 +59,10 @@ fn interrupt_before_initial_snapshot_cancels_startup() {
     let status = monitor.wait().unwrap();
     assert_eq!(status.code(), Some(130));
     assert_eq!(closed.unwrap(), 0);
+    let payload: serde_json::Value =
+        serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+    assert!(payload["error"].is_string(), "{payload}");
+    assert!(payload.get("saved_mark_ids").is_none(), "{payload}");
     assert!(!root.path().join("cuts").exists());
     assert!(!root.path().join("naberius").exists());
 }
@@ -103,6 +108,15 @@ fn failed_accept_stops_monitoring_and_reports_pending_save_failures() {
     let status = monitor.wait().unwrap();
     assert_eq!(closed.unwrap(), 0);
     assert_eq!(status.code(), Some(1));
+    let payload: serde_json::Value =
+        serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+    assert_eq!(
+        payload["saved_mark_ids"],
+        serde_json::json!([]),
+        "{payload}"
+    );
+    let error = payload["error"].as_str().unwrap();
+    assert!(error.contains("Could not save mark 1"), "{payload}");
     stderr.read_to_string(&mut message).unwrap();
     assert!(message.contains("Could not accept"), "{message}");
     assert!(message.contains("Could not save mark 1"), "{message}");
@@ -142,6 +156,13 @@ fn closing_before_the_reply_preserves_only_complete_mark_requests() {
         .unwrap();
     kill_process(Pid::from_child(&monitor), Signal::INT).unwrap();
     assert_eq!(monitor.wait().unwrap().code(), Some(130));
+    let payload: serde_json::Value =
+        serde_json::from_reader(monitor.stdout.take().unwrap()).unwrap();
+    assert_eq!(
+        payload["saved_mark_ids"],
+        serde_json::json!([1, 2]),
+        "{payload}"
+    );
     assert!(next.status.success(), "{next:?}");
     let reply: serde_json::Value = serde_json::from_slice(&next.stdout).unwrap();
     assert_eq!(reply["result"]["mark_id"], 2);
