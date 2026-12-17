@@ -18,6 +18,7 @@ fn parse_identifier(value: &str) -> Result<String, &'static str> {
 #[derive(Subcommand)]
 pub(crate) enum Bench {
     /// Check the scenario, audio files and target ports (currently unavailable)
+    #[command(hide = true)]
     Preflight {
         /// Path to the scenario YAML file
         scenario: PathBuf,
@@ -26,12 +27,14 @@ pub(crate) enum Bench {
         target: String,
     },
     /// Measure timing on a simulated audio path (currently unavailable)
+    #[command(hide = true)]
     Calibrate {
         /// New directory for results
         #[arg(long)]
         out: PathBuf,
     },
     /// Run a caption benchmark (currently unavailable)
+    #[command(hide = true)]
     Run {
         /// Path to the scenario YAML file
         scenario: PathBuf,
@@ -52,6 +55,7 @@ pub(crate) enum Bench {
         out: PathBuf,
     },
     /// Compare two benchmark runs (currently unavailable)
+    #[command(hide = true)]
     Compare {
         /// Baseline run directory
         base: PathBuf,

@@ -238,16 +238,52 @@ fn bench_help_identifies_unavailable_commands() {
 }
 
 #[test]
-fn bench_is_gated() {
+fn help_lists_only_inspector_commands() {
+    for flag in ["-h", "--help", "help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let help = String::from_utf8(output.stdout).unwrap();
+        for name in ["doctor", "diagnose", "mark", "report"] {
+            assert!(help.split_whitespace().any(|word| word == name), "{help}");
+        }
+        assert!(!help.to_lowercase().contains("bench"), "{help}");
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
-        .args(["bench", "calibrate", "--out", "unused", "--json"])
+        .args(["bench", "--help"])
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(4));
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["schema_version"],
-        1
-    );
+    assert!(output.status.success());
+    let help = String::from_utf8(output.stdout).unwrap();
+    for name in ["preflight", "calibrate", "run", "compare"] {
+        assert!(!help.split_whitespace().any(|word| word == name), "{help}");
+    }
+}
+
+#[test]
+fn bench_is_gated() {
+    for args in [
+        "preflight scenario --target app",
+        "calibrate --out unused",
+        "run scenario --target app --version v --model m --settings-id s --out unused",
+        "compare a b",
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .arg("bench")
+            .args(args.split_whitespace())
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4), "{args}");
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["schema_version"], 1);
+        assert_eq!(
+            result["error"],
+            "This operation is not available in this build"
+        );
+    }
 }
 
 #[test]

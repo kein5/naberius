@@ -13,7 +13,7 @@
 <p align="center">
   <a href="#try-inspector-on-linux"><strong>Try Inspector</strong></a> &nbsp;·&nbsp;
   <a href="#read-the-timeline">Read the timeline</a> &nbsp;·&nbsp;
-  <a href="#caption-benchmarks">Caption benchmarks</a> &nbsp;·&nbsp;
+  <a href="#install-on-linux">Install</a> &nbsp;·&nbsp;
   <a href="#design-documents">Design documents</a> &nbsp;·&nbsp;
   <a href="LICENSE">MIT License</a>
 </p>
@@ -25,18 +25,46 @@
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-176E67">
 </p>
 
-Naberius follows the audio path through PipeWire, so you can check what changed on your PC when your voice cuts out. This Rust CLI doesn't modify your apps or record the conversation.
+When your voice cuts out, Naberius shows what changed in your app's audio connections and your PC's load around that time. Inspector watches PipeWire on Linux without recording audio or changing your connections.
 
-> [!NOTE]
-> **Early implementation.** Inspector can capture audio path changes on Linux and export redacted reports. Bench accepts commands, but caption measurements are still planned. Unavailable operations exit with status `4`.
+- Inspector cannot read driver statistics such as XRUN counts directly.
+- Bench is unavailable in 0.1.0. Valid Bench requests exit with status `4`.
+- On Windows, only `report` works. Copy a saved mark from Linux to review it there.
+
+## Install on Linux
+
+Install the PipeWire command-line tools, including `pw-dump`. Run Naberius in the same desktop session as your app.
+
+### Build from source
+
+With Git and Rust 1.100.1 installed, run these commands. If you use mise, the repository pins the Rust version in `mise.toml`.
+
+```sh
+git clone https://github.com/kein5/naberius.git
+cd naberius
+cargo build --release --locked
+install -Dm755 target/release/naberius "$HOME/.local/bin/naberius"
+```
+
+### Install the release binary after publication
+
+Once 0.1.0 is published, download the archive below, `THIRD-PARTY-LICENSES.txt`, and `SHA256SUMS` from [GitHub Releases](https://github.com/kein5/naberius/releases). The archive targets x86-64 Linux with glibc.
+
+In a new directory containing the three downloads, run the following commands. Stop if either checksum fails.
+
+```sh
+sha256sum --check SHA256SUMS &&
+tar -xzf naberius-v0.1.0-x86_64-unknown-linux-gnu.tar.gz &&
+install -Dm755 naberius "$HOME/.local/bin/naberius"
+```
 
 ## Try Inspector on Linux
 
-Install the PipeWire command-line utilities. From the repository root, build Naberius and list the nodes PipeWire can see.
+In both terminals, add the install directory to your path. Run `doctor` to list the nodes PipeWire can see.
 
 ```sh
-cargo build
-target/debug/naberius doctor
+export PATH="$HOME/.local/bin:$PATH"
+naberius doctor
 ```
 
 If `pw-dump -N` takes longer than five seconds, `doctor` stops it and exits with status `4`. Check that PipeWire is running in the same user session and try again.
@@ -52,7 +80,7 @@ After a forced exit, check `remnants.refused_session_ids` in the `doctor` output
 **1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory. If `doctor --target` warns that another node shares the serial, use the same application or node name with `diagnose --target`.
 
 ```sh
-target/debug/naberius diagnose --target serial:49 --out ./cuts
+naberius diagnose --target serial:49 --out ./cuts
 ```
 
 To save up to 15 seconds of history ending at each mark, add `--before 15s --after 0s` to the command above. Monitoring continues after each save. Even with `--after 0s`, wait for `Saved mark` before pressing <kbd>Ctrl</kbd>+<kbd>C</kbd>.
@@ -60,12 +88,12 @@ To save up to 15 seconds of history ending at each mark, add `--before 15s --aft
 **2. Mark a dropout.** Leave the first terminal running. When you notice a cut, run this in a second terminal from the same directory.
 
 ```sh
-target/debug/naberius mark --event dropout
+naberius mark --event dropout
 ```
 
 If several sessions are running, append `--session ID` using the number printed by `diagnose` in the first terminal.
 
-If you omit `--session`, `target/debug/naberius mark --event dropout --json` sends a mark when exactly one session is running. With multiple sessions, it lists their IDs in `available_session_ids` and exits with status `4` without sending a mark.
+If you omit `--session`, `naberius mark --event dropout --json` sends a mark when exactly one session is running. With multiple sessions, it lists their IDs in `available_session_ids` and exits with status `4` without sending a mark.
 
 If the audio cuts out again, run the same mark command for each dropout. Even when recording windows overlap, each accepted mark gets its own directory (`./cuts/1`, `./cuts/2`, and so on). Wait for `Saved mark` for each one before stopping the monitor.
 
@@ -80,7 +108,7 @@ With four windows still open, `mark` rejects the next request and exits with sta
 **3. Review the report.** For a single dropout, wait for `Saved mark 1` in the first terminal, then press <kbd>Ctrl</kbd>+<kbd>C</kbd> there. Preview the redacted report before deciding what to share.
 
 ```sh
-target/debug/naberius report ./cuts/1 --preview
+naberius report ./cuts/1 --preview
 ```
 
 If `report` stops with `JSON parse error`, check the JSON syntax at the indicated line and column. For `Invalid data`, check the field names, types and values. Inspect the original files locally because they can contain private information.
@@ -88,7 +116,7 @@ If `report` stops with `JSON parse error`, check the JSON syntax at the indicate
 To share it with a developer, export the same redacted files to a new ZIP archive and send it yourself.
 
 ```sh
-target/debug/naberius report ./cuts/1 --redact --out diagnostic.zip
+naberius report ./cuts/1 --redact --out diagnostic.zip
 ```
 
 Choose a new file name with `--out`. Create the destination directory first. `report` leaves existing files untouched.
@@ -101,7 +129,7 @@ cargo run -- --help
 cargo test
 ```
 
-After `cargo build`, you can also test a switch between two virtual inputs on a separate PipeWire server. The script needs Bash, `pipewire`, `pw-cli`, `pw-link`, `pw-dump`, `pw-metadata`, `awk` and `unzip`.
+From the repository root, after `cargo build`, you can also test a switch between two virtual inputs on a separate PipeWire server. The script needs Bash, `pipewire`, `pw-cli`, `pw-link`, `pw-dump`, `pw-metadata`, `awk` and `unzip`.
 
 ```sh
 bash tests/pipewire.sh
@@ -176,18 +204,6 @@ If `report.md` suggests a shorter window, adjust the affected side on your next 
 The time on a gap row cannot tell you how long observations were missing or whether audio cut out. If you need to measure the time between link changes, repeat the capture and check that `gaps` is zero.
 
 If Inspector loses the PipeWire subscription or the target, or if the notification queue overflows, monitoring stops. Start a new session to resume.
-
-## Caption benchmarks
-
-**Planned for Bench.** To check whether an update slowed captions down, you'll select a virtual test microphone in the app and play the same recording one sentence at a time before and after the update.
-
-| Measurement | What Bench will compare |
-| :--- | :--- |
-| First caption | How long the first caption takes to reach a receiver on your PC |
-| Delivery | How many trials produce a caption at all |
-| Sentence completion | How long the full sentence takes to arrive, when Bench can detect its end |
-
-Timing ends at the local receiver. The game may display the caption later.
 
 ## Design documents
 
