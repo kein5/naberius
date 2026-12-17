@@ -87,6 +87,8 @@ To share it with a developer, export the same redacted files to a new ZIP archiv
 target/debug/naberius report ./cuts/1 --redact --out diagnostic.zip
 ```
 
+Choose a new file name with `--out`. Create the destination directory first. `report` leaves existing files untouched.
+
 <details>
 <summary><strong>CLI help, tests and a simulated microphone switch</strong></summary>
 
