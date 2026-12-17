@@ -131,10 +131,14 @@ fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
         let prefix = &err.as_bytes()[..err.utf8_error().valid_up_to()];
         let line = prefix.iter().filter(|&&b| b == b'\n').count() + 1;
         let byte = prefix.rsplit(|&b| b == b'\n').next().unwrap().len() + 1;
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("Invalid UTF-8 in manifest.json at line {line}, byte {byte}"),
-        )
+        let message = if err.utf8_error().error_len().is_none() {
+            format!(
+                "Incomplete UTF-8 in manifest.json at line {line}, byte {byte}. Check that the capture was fully saved or copied."
+            )
+        } else {
+            format!("Invalid UTF-8 in manifest.json at line {line}, byte {byte}")
+        };
+        io::Error::new(io::ErrorKind::InvalidData, message)
     })?;
     let unsupported = || {
         io::Error::new(
@@ -1307,17 +1311,27 @@ mod tests {
         let input = manifest.to_string().replace("\"PRIVATE-", "\r\n\"PRIVATE-");
         fs::write(&path, &input).unwrap();
         assert!(!run(root, None).unwrap().to_string().contains("PRIVATE"));
-        for (offset, line, byte) in [(0, 1, 1), (input.find('声').unwrap(), 2, 13)] {
-            let mut bytes = input.as_bytes().to_vec();
+        let raw = input.as_bytes();
+        let start = input.find('声').unwrap();
+        let corrupt = |offset: usize| {
+            let mut bytes = raw.to_vec();
             bytes[offset] = 0xff;
+            bytes
+        };
+        let invalid =
+            |line, byte| format!("Invalid UTF-8 in manifest.json at line {line}, byte {byte}");
+        let incomplete = "Incomplete UTF-8 in manifest.json at line 2, byte 13. Check that the capture was fully saved or copied.";
+        for (bytes, expected) in [
+            (corrupt(0), invalid(1, 1)),
+            (corrupt(start), invalid(2, 13)),
+            (raw[..start + 1].to_vec(), incomplete.to_owned()),
+            (raw[..start + 2].to_vec(), incomplete.to_owned()),
+        ] {
             fs::write(&path, bytes).unwrap();
             for dest in [None, Some(zip.as_path())] {
                 let err = run(root, dest).unwrap_err();
                 assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-                assert_eq!(
-                    err.to_string(),
-                    format!("Invalid UTF-8 in manifest.json at line {line}, byte {byte}")
-                );
+                assert_eq!(err.to_string(), expected);
                 assert!(!zip.exists());
             }
         }
