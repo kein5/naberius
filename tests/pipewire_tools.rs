@@ -707,20 +707,40 @@ fn ambiguous_mark_lists_session_ids_without_sending_a_request() {
     let dir = root.path().join("naberius");
     fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
     let bind = |id| UnixListener::bind(dir.join(format!("{id}.sock"))).unwrap();
-    let monitors = [bind(10), bind(2)];
+    let monitors = [bind(10), bind(2), bind(7)];
     drop(bind(3));
-    let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
-        .env("XDG_RUNTIME_DIR", root.path())
-        .args(["mark", "--event", "dropout", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(4));
-    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(payload["available_session_ids"], serde_json::json!([2, 10]));
-    assert!(payload["error"].as_str().unwrap().contains("--session"));
-    for monitor in monitors {
+    for monitor in &monitors {
         monitor.set_nonblocking(true).unwrap();
-        let (mut stream, _) = monitor.accept().unwrap();
-        assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+    }
+    for json in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_naberius"));
+        command
+            .env("XDG_RUNTIME_DIR", root.path())
+            .args(["mark", "--event", "dropout"]);
+        if json {
+            command.arg("--json");
+        }
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            stderr.trim(),
+            "No mark was sent. Select one running session with --session (available IDs: 2, 7, 10)"
+        );
+        if json {
+            let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(
+                payload["available_session_ids"],
+                serde_json::json!([2, 7, 10])
+            );
+            assert_eq!(payload["error"], stderr.trim());
+            assert!(payload.get("result").is_none());
+        } else {
+            assert!(output.stdout.is_empty());
+        }
+        for monitor in &monitors {
+            let (mut stream, _) = monitor.accept().unwrap();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0);
+        }
     }
 }
