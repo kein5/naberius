@@ -279,15 +279,24 @@ before_reconnect=$(pw-link -l)
 pid=$!
 for i in {1..100}; do test -d "$out/reconnect" && break; sleep .05; done
 test -d "$out/reconnect"
+[[ $(mute_state mic) == false ]]
+pw-cli set-param mic Props '{ mute: true }' >/dev/null
+for i in {1..100}; do
+  [[ $(mute_state mic) == true ]] && break
+  sleep .05
+done
+[[ $(mute_state mic) == true ]]
 pw-link -d second:capture_MONO app:playback_MONO
 "$bin" mark --event dropout --session "$pid"
 pw-link second:capture_MONO app:playback_MONO
 for i in {1..100}; do test -d "$out/reconnect/1" && break; sleep .05; done
 test -d "$out/reconnect/1"
+[[ $(mute_state mic) == true ]] || { echo "Default input unexpectedly unmuted" >&2; exit 1; }
 kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
 test "$status" = 130
+[[ $(mute_state mic) == true ]] || { echo "Default input unexpectedly unmuted" >&2; exit 1; }
 # Recreating the link may give it a new registry ID.
 [[ $(pw-link -l) == "$before_reconnect" ]]
 check_default switched
