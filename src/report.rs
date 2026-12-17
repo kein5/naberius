@@ -339,18 +339,25 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         if rows.read_until(b'\n', &mut bytes).map_err(event_error)? == 0 {
             break;
         }
-        if bytes.last() == Some(&b'\n') {
+        let terminated = bytes.last() == Some(&b'\n');
+        if terminated {
             bytes.pop();
         }
         let line = std::str::from_utf8(&bytes).map_err(|err| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
+            let location = format!(
+                "events.jsonl at line {}, byte {}",
+                index + 1,
+                err.valid_up_to() + 1
+            );
+            let message = if !terminated && err.error_len().is_none() {
                 format!(
-                    "Invalid UTF-8 in events.jsonl at line {}, byte {}",
-                    index + 1,
-                    err.valid_up_to() + 1
-                ),
-            )
+                    "Incomplete UTF-8 in {location}. \
+                     Check that the capture was fully saved or copied."
+                )
+            } else {
+                format!("Invalid UTF-8 in {location}")
+            };
+            io::Error::new(io::ErrorKind::InvalidData, message)
         })?;
         if line.trim_start().is_empty() {
             return Err(io::Error::new(
@@ -3541,19 +3548,28 @@ mod tests {
         let error = run(root, None).unwrap_err().to_string();
         assert!(error.contains("events.jsonl at line 2"), "{error}");
         assert!(!error.contains("SECRET"));
-        let mut corrupt = rows.lines().next().unwrap().as_bytes().to_vec();
-        corrupt.extend_from_slice(b"\r\nSECRET\xff");
-        fs::write(root.join("events.jsonl"), corrupt).unwrap();
         let failed_zip = root.join("failed.zip");
-        for dest in [None, Some(failed_zip.as_path())] {
-            let error = run(root, dest).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-            assert_eq!(
-                error.to_string(),
-                "Invalid UTF-8 in events.jsonl at line 2, byte 7"
-            );
+        let invalid = "Invalid UTF-8 in events.jsonl at line 2, byte 7";
+        for (tail, expected) in [
+            (&b"SECRET\xff"[..], invalid),
+            (&b"SECRET\xe3\x81\n"[..], invalid),
+            (
+                &b"SECRET\xe3\x81"[..],
+                "Incomplete UTF-8 in events.jsonl at line 2, byte 7. \
+                 Check that the capture was fully saved or copied.",
+            ),
+        ] {
+            let mut corrupt = rows.lines().next().unwrap().as_bytes().to_vec();
+            corrupt.extend_from_slice(b"\r\n");
+            corrupt.extend_from_slice(tail);
+            fs::write(root.join("events.jsonl"), corrupt).unwrap();
+            for dest in [None, Some(failed_zip.as_path())] {
+                let error = run(root, dest).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(error.to_string(), expected);
+            }
+            assert!(!failed_zip.exists());
         }
-        assert!(!failed_zip.exists());
         fs::write(root.join("events.jsonl"), rows).unwrap();
         m["statistics_reason"] = json!("SECRET");
         fs::write(&path, m.to_string()).unwrap();
