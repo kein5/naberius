@@ -58,6 +58,11 @@ pub(crate) enum Inspector {
         out: PathBuf,
     },
     /// Mark a dropout in a running Linux monitoring session
+    #[command(after_help = "\
+With one running session, omitting --session sends a mark even with --json.
+With several sessions, omitting --session sends no mark. With --json, the
+error lists the IDs in available_session_ids. To select a session, pass
+--session the ID printed after 'Ready, session' by naberius diagnose.")]
     Mark {
         /// Identify the event you noticed
         #[arg(long, value_enum)]

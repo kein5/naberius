@@ -214,6 +214,28 @@ fn report_guides_users_to_a_complete_capture_directory() {
 }
 
 #[test]
+fn mark_help_explains_session_selection() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["mark", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        for guidance in [
+            "With one running session, omitting --session sends a mark even with --json.",
+            "With several sessions, omitting --session sends no mark.",
+            "With --json, the error lists the IDs in available_session_ids.",
+            "--session the ID printed after 'Ready, session' by naberius diagnose",
+        ] {
+            assert!(help.contains(guidance), "{flag}: {help}");
+        }
+    }
+}
+
+#[test]
 fn malformed_session_ids_fail_before_session_discovery() {
     let root = tempfile::tempdir().unwrap();
     for id in ["", "0", "01", "+1", "abc", "4294967296"] {
