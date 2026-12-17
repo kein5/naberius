@@ -1100,8 +1100,11 @@ pub fn diagnose(
             io::ErrorKind::AlreadyExists => {
                 failed("The output already exists. Choose a new directory with --out.")
             }
-            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+            io::ErrorKind::NotFound => {
                 failed("Could not create the output directory. Choose a new path with --out under an existing parent directory.")
+            }
+            io::ErrorKind::NotADirectory => {
+                failed("The output path uses a file as a parent directory. Choose a new directory with --out under an existing directory.")
             }
             io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
                 failed(format!("Could not create the output directory ({err}). Choose a new path with --out under a writable parent directory."))
