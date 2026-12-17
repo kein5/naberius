@@ -81,6 +81,8 @@ With four windows still open, `mark` rejects the next request and exits with sta
 target/debug/naberius report ./cuts/1 --preview
 ```
 
+If `report` stops with `JSON parse error`, check the JSON syntax at the indicated line and column. For `Invalid data`, check the field names, types and values. Inspect the original files locally because they can contain private information.
+
 To share it with a developer, export the same redacted files to a new ZIP archive and send it yourself.
 
 ```sh

@@ -77,10 +77,15 @@ fn capture_error(name: &str, offset: usize, err: serde_json::Error) -> io::Error
             ),
         );
     }
+    let problem = if err.is_syntax() {
+        "JSON parse error"
+    } else {
+        "Invalid data"
+    };
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "Invalid data in {name} at line {line}, column {}",
+            "{problem} in {name} at line {line}, column {}",
             err.column()
         ),
     )
@@ -1341,6 +1346,50 @@ mod tests {
                 let err = run(root, dest).unwrap_err();
                 assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{field}");
                 assert!(err.to_string().contains(file), "{field}: {err}");
+                assert!(!zip.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn json_errors_separate_bad_syntax_from_wrong_types_without_echoing_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"})
+        .to_string();
+        let mark = json!(Record::new(0, Kind::Mark, Op::Dropout, 1));
+        for (header, tail, expected) in [
+            (
+                "{\"schema_version\":1,\n\"mark_id\" \"SECRET\"}",
+                "",
+                "JSON parse error in manifest.json at line 2, column 11",
+            ),
+            (
+                "{\"schema_version\":1,\n\"mark_id\":\"SECRET\"}",
+                "",
+                "Invalid data in manifest.json at line 2, column 18",
+            ),
+            (
+                manifest.as_str(),
+                "{\"t_ns\" \"SECRET\"}",
+                "JSON parse error in events.jsonl at line 2, column 9",
+            ),
+            (
+                manifest.as_str(),
+                "{\"t_ns\":\"SECRET\"}",
+                "Invalid data in events.jsonl at line 2, column 16",
+            ),
+        ] {
+            fs::write(root.join("manifest.json"), header).unwrap();
+            fs::write(root.join("events.jsonl"), format!("{mark}\n{tail}")).unwrap();
+            for dest in [None, Some(zip.as_path())] {
+                let err = run(root, dest).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                let message = err.to_string();
+                assert_eq!(message, expected);
+                assert!(!message.contains("SECRET"));
                 assert!(!zip.exists());
             }
         }
