@@ -105,6 +105,29 @@ fn invalid_arguments() {
         assert_eq!(output.status.code(), Some(2), "{args}");
     }
 }
+
+#[test]
+fn diagnose_help_explains_saving_marks() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["diagnose", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        for guidance in [
+            "Wait for 'Ready, session'",
+            "mark command in another terminal",
+            "Wait for 'Saved mark' for each dropout before pressing Ctrl+C",
+            "Stopping without a mark discards the history",
+        ] {
+            assert!(help.contains(guidance), "{flag}: {guidance}\n{help}");
+        }
+    }
+}
+
 #[test]
 fn bench_help_identifies_unavailable_commands() {
     for command in ["preflight", "calibrate", "run", "compare"] {

@@ -43,6 +43,11 @@ pub(crate) enum Inspector {
         target: Option<String>,
     },
     /// Monitor an audio path on Linux until you press Ctrl+C
+    #[command(
+        after_help = "Wait for 'Ready, session'. When you notice a dropout, run the printed
+mark command in another terminal. Wait for 'Saved mark' for each dropout
+before pressing Ctrl+C. Stopping without a mark discards the history."
+    )]
     Diagnose {
         /// Select one application or node by name or use a serial from doctor (e.g. serial:49)
         #[arg(long, value_parser = crate::parse_target)]
