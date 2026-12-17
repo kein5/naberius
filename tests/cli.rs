@@ -251,6 +251,31 @@ fn bench_is_gated() {
 }
 
 #[test]
+fn report_help_identifies_capture_files() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["report", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for text in [
+            "single saved mark",
+            "e.g. ./cuts/1",
+            "manifest.json",
+            "events.jsonl",
+        ] {
+            assert!(help.contains(text), "{flag} missing {text}: {help}");
+        }
+    }
+}
+
+#[test]
 fn report_guides_users_to_a_complete_capture_directory() {
     let dir = tempfile::tempdir().unwrap();
     let zip = dir.path().join("report.zip");

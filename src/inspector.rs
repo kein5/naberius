@@ -85,7 +85,7 @@ error lists the IDs in available_session_ids. To select a session, pass
         after_help = "Examples:\n  naberius report ./cuts/1 --preview\n  naberius report ./cuts/1 --redact --out diagnostic.zip"
     )]
     Report {
-        /// Directory for a single mark (e.g. ./cuts/1)
+        /// Directory for a single saved mark (e.g. ./cuts/1) containing manifest.json and events.jsonl
         dir: PathBuf,
         /// Show the redacted files and excluded categories without writing a ZIP
         #[arg(
