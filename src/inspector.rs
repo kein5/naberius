@@ -53,7 +53,7 @@ pub(crate) enum Inspector {
         /// Continue recording after each mark for this long (0s to 60s)
         #[arg(long,default_value="10s",value_parser=|s:&str|seconds(s,0,MAX_AFTER))]
         after: u8,
-        /// Create a new directory with one subdirectory per saved mark
+        /// Create a new directory under an existing writable parent, with one subdirectory per saved mark
         #[arg(long)]
         out: PathBuf,
     },
