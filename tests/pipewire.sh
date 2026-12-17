@@ -148,7 +148,7 @@ check_audio_state
 # Interrupt four overlapping windows while they are still collecting events.
 export LC_ALL=C
 overlap="$out/overlap"
-"$bin" diagnose --target app --after 60s --out "$overlap" 2>"$out/progress" &
+"$bin" diagnose --target app --after 60s --out "$overlap" --json >"$out/overlap.json" 2>"$out/progress" &
 pid=$!
 for i in {1..100}; do test -d "$overlap" && break; sleep .05; done
 test -d "$overlap"
@@ -181,6 +181,7 @@ kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
 test "$status" = 130
+grep -Fq '"saved_mark_ids":[1,2,3,4]' "$out/overlap.json"
 progress=$(<"$out/progress")
 [[ $progress == "Ready, session $pid"$'\n'*"naberius mark --event dropout --session $pid"$'\n'* ]]
 # Each accepted mark gets one save notice, and rejected requests get none.
