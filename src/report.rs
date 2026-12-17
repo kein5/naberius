@@ -708,8 +708,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "events.jsonl exceeds the limit of {} events per mark.",
-                crate::recorder::LIMIT
+                "events.jsonl exceeds the limit of {} events per mark. Line {} is the first extra line. Use the original manifest.json and events.jsonl from the same saved mark.",
+                crate::recorder::LIMIT,
+                crate::recorder::LIMIT + 1
             ),
         ));
     }
@@ -3306,9 +3307,15 @@ mod tests {
         rows.write_all(b"\xff").unwrap();
         rows.flush().unwrap();
         let zip = root.join("report.zip");
-        let error = run(root, Some(&zip)).unwrap_err();
-        assert!(error.to_string().contains("65536"), "{error}");
-        assert!(!zip.exists());
+        for output in [None, Some(zip.as_path())] {
+            let error = run(root, output).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                error.to_string(),
+                "events.jsonl exceeds the limit of 65536 events per mark. Line 65537 is the first extra line. Use the original manifest.json and events.jsonl from the same saved mark."
+            );
+            assert!(!zip.exists());
+        }
     }
 
     #[test]
