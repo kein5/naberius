@@ -125,6 +125,15 @@ fn read_error(name: &str, err: io::Error) -> io::Error {
     )
 }
 
+fn unexpected_bom(name: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{name} starts with a UTF-8 byte order mark (BOM). Save the file as UTF-8 without a BOM."
+        ),
+    )
+}
+
 fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
     use std::io::Read;
 
@@ -145,6 +154,9 @@ fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
         };
         io::Error::new(io::ErrorKind::InvalidData, message)
     })?;
+    if input.starts_with('\u{feff}') {
+        return Err(unexpected_bom("manifest.json"));
+    }
     if input.trim_start().is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -395,6 +407,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             };
             io::Error::new(io::ErrorKind::InvalidData, message)
         })?;
+        if index == 0 && line.starts_with('\u{feff}') {
+            return Err(unexpected_bom("events.jsonl"));
+        }
         if line.trim_start().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1575,6 +1590,51 @@ mod tests {
                 let message = err.to_string();
                 assert!(message.starts_with(&format!("{expected}.")), "{message}");
                 assert!(!message.contains("SECRET"));
+                assert!(!zip.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn leading_utf8_bom_identifies_the_capture_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"})
+        .to_string();
+        let mark = serde_json::to_string(&Record::new(0, Kind::Mark, Op::Dropout, 1)).unwrap();
+        fs::write(root.join("manifest.json"), &manifest).unwrap();
+        fs::write(root.join("events.jsonl"), format!("{mark}\n")).unwrap();
+        run(root, None).unwrap();
+        let bom = |name| {
+            format!(
+                "{name} starts with a UTF-8 byte order mark (BOM). Save the file as UTF-8 without a BOM."
+            )
+        };
+        for (header, rows, expected) in [
+            (
+                format!("\u{feff}{manifest}"),
+                format!("{mark}\n"),
+                bom("manifest.json"),
+            ),
+            (
+                manifest.clone(),
+                format!("\u{feff}{mark}\n"),
+                bom("events.jsonl"),
+            ),
+            (
+                manifest.clone(),
+                format!("{mark}\n\u{feff}{mark}\n"),
+                "JSON parse error in events.jsonl at line 2, column 1".to_owned(),
+            ),
+        ] {
+            fs::write(root.join("manifest.json"), header).unwrap();
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            for dest in [None, Some(zip.as_path())] {
+                let err = run(root, dest).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(err.to_string(), expected);
                 assert!(!zip.exists());
             }
         }
