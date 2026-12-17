@@ -120,6 +120,8 @@ If the saved window starts late or ends early, `report.md` shows the difference 
 
 When a node or link shows an error, `report.md` gives the line number of the first observed error in `timeline.csv`. An error in a snapshot may have started earlier. When the capture tracks that node or link continuously, the report also gives the line number of its next `active` state or its removal, whichever comes first. An `active` state alone cannot confirm that audio resumed.
 
+If Inspector loses track of the node or link before it records either event, the report points to the first row where tracking breaks. For example, a gap can hide a change in state.
+
 If the window contains no load samples, CPU and memory usage are unknown. If the capture does not identify every sample as PC-wide, the report skips the PC-wide summary.
 
 When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Each reported reading includes its line number in `timeline.csv`, so you can distinguish samples with the same timestamp. The report tells you if the peak CPU reading spans the mark. If the peak does not span the mark, the report also gives the average and time range of the first CPU reading that spans it, if any. For each of these readings, the report notes if the measurement began before the saved window. A high reading alone cannot explain a dropout.
