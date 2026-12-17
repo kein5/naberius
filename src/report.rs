@@ -1282,6 +1282,12 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|err| {
         // The tempfile diagnostic includes the full local staging path.
         let kind = err.kind();
+        if kind == io::ErrorKind::NotFound {
+            return io::Error::new(
+                kind,
+                "ZIP output directory not found. Create it first or use --out to choose a file in an existing directory.",
+            );
+        }
         io::Error::new(kind, format!(
             "Could not create the ZIP ({kind}). Choose a path with --out in an existing directory where you can write."
         ))
@@ -3859,6 +3865,10 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
         let message = error.to_string();
         assert!(!message.contains("PRIVATE-DIR"), "{message}");
+        assert!(
+            message.contains("ZIP output directory not found. Create it first"),
+            "{message}"
+        );
         assert!(message.contains("--out") && message.contains("existing directory"));
         assert!(!missing.exists());
 
