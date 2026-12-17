@@ -288,10 +288,23 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             "Inconsistent statistics in manifest.json. Omit statistics_reason when stats_available is true.",
         ));
     }
-    if !(m.requested_ns[0] <= lo && lo <= 0 && hi >= 0 && hi <= m.requested_ns[1]) {
+    let reason = if lo > hi {
+        Some("The recorded range starts after it ends.")
+    } else if lo > 0 {
+        Some("The recorded range starts after the mark at zero.")
+    } else if hi < 0 {
+        Some("The recorded range ends before the mark at zero.")
+    } else if lo < m.requested_ns[0] {
+        Some("The recorded range starts earlier than requested_ns allows.")
+    } else if hi > m.requested_ns[1] {
+        Some("The recorded range ends later than requested_ns allows.")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Invalid actual_ns in manifest.json. The recorded range must include zero and stay within requested_ns.",
+            format!("Invalid actual_ns in manifest.json. {reason}"),
         ));
     }
     // Only explicit typed fields cross the publication boundary.
@@ -3509,9 +3522,24 @@ mod tests {
             ("gaps", json!(crate::recorder::LIMIT), "mark row"),
             ("gaps", json!(u64::MAX), "mark row"),
             ("requested_ns", json!([0, 0]), "before"),
-            ("actual_ns", json!([-1000000001, 0]), "requested_ns"),
-            ("actual_ns", json!([0, 1]), "requested_ns"),
-            ("actual_ns", json!([-2, -1]), "zero"),
+            ("actual_ns", json!([1, -1]), "starts after it ends"),
+            ("actual_ns", json!([1, 1]), "starts after the mark at zero"),
+            ("actual_ns", json!([-2, -1]), "ends before the mark at zero"),
+            (
+                "actual_ns",
+                json!([-1000000001, 0]),
+                "starts earlier than requested_ns allows",
+            ),
+            (
+                "actual_ns",
+                json!([0, 1]),
+                "ends later than requested_ns allows",
+            ),
+            (
+                "actual_ns",
+                json!([-1000000001, 1]),
+                "starts earlier than requested_ns allows",
+            ),
             ("stats_available", json!(true), "statistics_reason"),
         ] {
             let mut manifest = base.clone();

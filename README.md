@@ -112,6 +112,8 @@ If `report` flags an out-of-order event in `events.jsonl`, compare the indicated
 
 If a window contains several marks, `report.md` gives the line number of the mark that sets zero time in `timeline.csv`. The header is line 1. Use the line number even when several marks have the same timestamp.
 
+In `manifest.json`, `requested_ns` and `actual_ns` give the requested and recorded start and end times in nanoseconds relative to the mark. The recorded window can be shorter, but it must include zero and stay within the requested window.
+
 | Up to 30 seconds before | At the mark | Up to 10 seconds after |
 | :--- | :---: | :--- |
 | Check for a microphone switch or a spike in PC load. | `0 ms` | Look for a lost connection or a recovery. |
