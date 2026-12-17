@@ -108,6 +108,8 @@ bash tests/pipewire.sh
 Inspector saves a window around each mark. If you stop without marking a dropout, it discards the history.
 After monitoring starts, `diagnose --json` lists successfully saved marks in `saved_mark_ids` on exit, even after Ctrl+C or a save error. An empty array means nothing was saved. Startup errors omit the field.
 
+If `report` flags an out-of-order event in `events.jsonl`, compare the indicated line with the previous one. The timestamp (`t_ns`) must never decrease. When timestamps match, the sequence number (`seq`) must increase.
+
 If a window contains several marks, `report.md` gives the line number of the mark that sets zero time in `timeline.csv`. The header is line 1. Use the line number even when several marks have the same timestamp.
 
 | Up to 30 seconds before | At the mark | Up to 10 seconds after |

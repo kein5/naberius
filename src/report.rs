@@ -433,11 +433,20 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 ),
             ));
         }
-        if last.is_some_and(|p| p >= key) {
+        if let Some((time, seq)) = last
+            && (time, seq) >= key
+        {
+            let reason = if time != r.t_ns {
+                "t_ns is earlier than on the previous line."
+            } else if seq == r.seq {
+                "This row repeats the previous line's t_ns and seq."
+            } else {
+                "At the same t_ns, seq must increase. It decreased from the previous line."
+            };
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "Out-of-order event in events.jsonl at line {}. Expected increasing t_ns or a higher seq at the same t_ns.",
+                    "Out-of-order event in events.jsonl at line {}. {reason}",
                     index + 1
                 ),
             ));
@@ -2968,14 +2977,24 @@ mod tests {
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mut mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         mark.seq = 2;
-        let order = Some("Out-of-order event");
-        let range = Some("Event outside the capture window");
+        let range = Some(
+            "Event outside the capture window in events.jsonl at line 2. Check t_ns against actual_ns in manifest.json.",
+        );
+        let earlier = Some(
+            "Out-of-order event in events.jsonl at line 2. t_ns is earlier than on the previous line.",
+        );
+        let decreased = Some(
+            "Out-of-order event in events.jsonl at line 2. At the same t_ns, seq must increase. It decreased from the previous line.",
+        );
+        let repeated = Some(
+            "Out-of-order event in events.jsonl at line 2. This row repeats the previous line's t_ns and seq.",
+        );
         for (time, seq, error) in [
             (-2, 3, range),
             (2, 3, range),
-            (-1, 3, order),
-            (0, 1, order),
-            (0, 2, order),
+            (-1, 3, earlier),
+            (0, 1, decreased),
+            (0, 2, repeated),
             (0, 3, None),
             (1, 1, None),
         ] {
@@ -2989,14 +3008,10 @@ mod tests {
             .unwrap();
             for output in [None, Some(zip.as_path())] {
                 let result = run(root, output);
-                if let Some(reason) = error {
+                if let Some(message) = error {
                     let err = result.unwrap_err();
                     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
-                    assert!(
-                        err.to_string()
-                            .starts_with(&format!("{reason} in events.jsonl at line 2.")),
-                        "{err}"
-                    );
+                    assert_eq!(err.to_string(), message);
                 } else {
                     result.unwrap();
                 }
