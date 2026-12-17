@@ -162,7 +162,7 @@ for id in 2 3; do
   "$bin" mark --event dropout --session "$pid" "${flags[@]}" >/dev/full 2>"$out/write-error" || status=$?
   test "$status" = 1
   error=$(<"$out/write-error")
-  [[ $error == *"Accepted mark $id."*"Saved mark $id"* ]]
+  [[ $error == *"Accepted mark $id."*"Saved mark $id"*'Do not repeat this mark.'* ]]
   [[ $error == *"Could not write to stdout"* ]]
 done
 "$bin" mark --event dropout --session "$pid"
