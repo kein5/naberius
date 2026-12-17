@@ -50,7 +50,7 @@ pub(crate) enum Inspector {
         /// Keep this much history before each mark (1s to 120s)
         #[arg(long,default_value="30s",value_parser=|s:&str|seconds(s,MIN_BEFORE,MAX_BEFORE))]
         before: u8,
-        /// Continue recording after each mark for this long (0s to 60s)
+        /// Time to save after each mark (0s to 60s). With 0s, the saved window ends at the mark and monitoring continues
         #[arg(long,default_value="10s",value_parser=|s:&str|seconds(s,0,MAX_AFTER))]
         after: u8,
         /// Create a new directory with one subdirectory per saved mark

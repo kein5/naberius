@@ -50,6 +50,30 @@ fn invalid_targets_explain_all_selector_forms() {
 }
 
 #[test]
+fn diagnose_help_explains_zero_after() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["diagnose", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for hint in [
+            "--after",
+            "0s to 60s",
+            "With 0s, the saved window ends at the mark and monitoring continues",
+        ] {
+            assert!(help.contains(hint), "{flag}: {help}");
+        }
+    }
+}
+
+#[test]
 fn invalid_capture_windows_explain_whole_seconds_and_the_allowed_range() {
     for (flag, value, range) in [
         ("--before", "30", "1s to 120s"),
