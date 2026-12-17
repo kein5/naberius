@@ -27,11 +27,11 @@ pw-link mic:capture_MONO app:playback_MONO
 # Keep the default distinct from the app's link after the switch.
 pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
 check_default() {
-  local snapshot default_serial
+  local snapshot default_serial expected=${2:-mic}
   snapshot=$("$bin" doctor --target "serial:$app_serial" --json)
   [[ $snapshot == *'"node":"app"'* && $snapshot =~ '"to":'([0-9]+) ]]
   [[ ${BASH_REMATCH[1]} == "$app_serial" ]]
-  [[ $snapshot == *'"default_input":"mic"'* ]] || { echo "Unexpected default input" >&2; return 1; }
+  [[ $snapshot == *'"default_input":"'"$expected"'"'* ]] || { echo "Unexpected default input" >&2; return 1; }
   [[ $snapshot =~ '"default_input_serial":'([0-9]+) ]]
   default_serial=${BASH_REMATCH[1]}
   [[ $snapshot =~ '"from":'([0-9]+) ]]
@@ -253,10 +253,12 @@ test -d "$out/default"
 pw-metadata 0 default.audio.source '{"name":"second"}' Spa:String:JSON
 for i in {1..100}; do test -d "$out/default/1" && break; sleep .05; done
 test -d "$out/default/1"
+check_default linked second
 kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
 test "$status" = 130
+check_default linked second
 pw-metadata 0 default.audio.source '{"name":"mic"}' Spa:String:JSON
 check_audio_state
 "$bin" report "$out/default/1" --redact --out "$out/default.zip"
