@@ -468,10 +468,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         }
         let key = (r.t_ns, r.seq);
         if !(lo..=hi).contains(&r.t_ns) {
+            let reason = if r.t_ns < lo {
+                "t_ns is earlier than actual_ns[0] in manifest.json."
+            } else {
+                "t_ns is later than actual_ns[1] in manifest.json."
+            };
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "Event outside the capture window in events.jsonl at line {}. Check t_ns against actual_ns in manifest.json.",
+                    "Event outside the capture window in events.jsonl at line {}. {reason}",
                     index + 1
                 ),
             ));
@@ -3350,8 +3355,11 @@ mod tests {
         fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
         let mut mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         mark.seq = 2;
-        let range = Some(
-            "Event outside the capture window in events.jsonl at line 2. Check t_ns against actual_ns in manifest.json.",
+        let before = Some(
+            "Event outside the capture window in events.jsonl at line 2. t_ns is earlier than actual_ns[0] in manifest.json.",
+        );
+        let after = Some(
+            "Event outside the capture window in events.jsonl at line 2. t_ns is later than actual_ns[1] in manifest.json.",
         );
         let earlier = Some(
             "Out-of-order event in events.jsonl at line 2. t_ns is earlier than on the previous line.",
@@ -3363,8 +3371,8 @@ mod tests {
             "Out-of-order event in events.jsonl at line 2. This row repeats the previous line's t_ns and seq.",
         );
         for (time, seq, error) in [
-            (-2, 3, range),
-            (2, 3, range),
+            (-2, 3, before),
+            (2, 3, after),
             (-1, 3, earlier),
             (0, 1, decreased),
             (0, 2, repeated),
