@@ -571,6 +571,7 @@ fn diagnose_preserves_an_occupied_session_path() {
 
 #[test]
 fn doctor_reports_only_refused_session_sockets_without_removing_them() {
+    use std::io::Read;
     use std::os::unix::{
         fs::{DirBuilderExt, PermissionsExt, symlink},
         net::UnixListener,
@@ -596,20 +597,21 @@ fn doctor_reports_only_refused_session_sockets_without_removing_them() {
     );
     assert!(!sessions.exists());
     fs::DirBuilder::new().mode(0o700).create(&sessions).unwrap();
-    let _live = UnixListener::bind(sessions.join("1.sock")).unwrap();
+    let live = UnixListener::bind(sessions.join("1.sock")).unwrap();
+    live.set_nonblocking(true).unwrap();
     for name in ["12.sock", "2.sock", "03.sock", "PRIVATE.sock"] {
         drop(UnixListener::bind(sessions.join(name)).unwrap());
     }
     symlink("2.sock", sessions.join("4.sock")).unwrap();
     fs::write(sessions.join("5.sock"), "keep").unwrap();
-    assert_eq!(
-        inspect()["remnants"],
-        serde_json::json!({"refused_session_ids": [2, 12]})
-    );
-    assert_eq!(
-        inspect()["remnants"]["refused_session_ids"],
-        serde_json::json!([2, 12])
-    );
+    for _ in 0..2 {
+        assert_eq!(
+            inspect()["remnants"],
+            serde_json::json!({"refused_session_ids": [2, 12]})
+        );
+        let (mut probe, _) = live.accept().unwrap();
+        assert_eq!(probe.read(&mut [0]).unwrap(), 0);
+    }
     if !rustix::process::geteuid().is_root() {
         let socket = sessions.join("1.sock");
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o000)).unwrap();
