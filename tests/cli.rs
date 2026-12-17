@@ -86,6 +86,28 @@ fn report_out_only_requests_redact_without_suggesting_preview() {
 }
 
 #[test]
+fn report_help_shows_preview_and_export_examples() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["report", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        for example in [
+            "naberius report ./cuts/1 --preview",
+            "naberius report ./cuts/1 --redact --out diagnostic.zip",
+        ] {
+            assert!(
+                help.lines().any(|line| line.trim() == example),
+                "{flag}: {example}\n{help}"
+            );
+        }
+    }
+}
+
+#[test]
 fn invalid_arguments() {
     for args in [
         "mark --event invalid",
