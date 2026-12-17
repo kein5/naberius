@@ -1117,6 +1117,27 @@ fn write_zip(file: &mut fs::File, files: BTreeMap<&'static str, String>) -> io::
     Ok(entries)
 }
 
+fn occupied() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "The output already exists. Choose a new ZIP path with --out.",
+    )
+}
+
+fn publish_zip(temp: tempfile::NamedTempFile, out: &Path) -> io::Result<()> {
+    if let Err(err) = temp.persist_noclobber(out) {
+        if err.error.kind() == io::ErrorKind::AlreadyExists {
+            return Err(occupied());
+        }
+        let cause = err.error;
+        return Err(io::Error::new(
+            cause.kind(),
+            format!("Could not save the ZIP ({cause}). Choose a new file path with --out."),
+        ));
+    }
+    Ok(())
+}
+
 pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
     let files = files(dir)?;
     let Some(out) = out else {
@@ -1128,12 +1149,6 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
         });
         preview["files"] = Value::from_iter(files);
         return Ok(preview);
-    };
-    let occupied = || {
-        io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "The output already exists. Choose a new ZIP path with --out.",
-        )
     };
     // Skip staging for occupied paths, including dangling symlinks. A new
     // entry can still appear before publication, so keep persist_noclobber.
@@ -1191,17 +1206,7 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
             format!("Could not write the ZIP ({err}). Check available space and file size limits at the --out destination."),
         )
     })?;
-    if let Err(err) = temp.persist_noclobber(out) {
-        if err.error.kind() == io::ErrorKind::AlreadyExists {
-            return Err(occupied());
-        }
-        // The outer PersistError includes both the temporary and destination paths.
-        let cause = err.error;
-        return Err(io::Error::new(
-            cause.kind(),
-            format!("Could not save the ZIP ({cause}). Choose a new file path with --out."),
-        ));
-    }
+    publish_zip(temp, out)?;
     Ok(json!({"entries":entries}))
 }
 
@@ -1209,6 +1214,27 @@ pub fn run(dir: &Path, out: Option<&Path>) -> io::Result<Value> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn late_zip_collision_preserves_the_destination_and_removes_staging() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("PRIVATE.zip");
+        let mut temp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+        temp.write_all(b"staged").unwrap();
+        let staging = temp.path().to_path_buf();
+        fs::write(&out, "sentinel").unwrap();
+
+        let err = publish_zip(temp, &out).unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        let message = err.to_string();
+        assert!(message.contains("--out"), "{message}");
+        assert!(!message.contains("PRIVATE"), "{message}");
+        let staging_name = staging.file_name().unwrap().to_string_lossy();
+        assert!(!message.contains(&*staging_name), "{message}");
+        assert_eq!(fs::read_to_string(&out).unwrap(), "sentinel");
+        assert!(!staging.exists());
+    }
 
     #[test]
     fn manifest_read_failure_identifies_the_file_without_the_local_path() {
