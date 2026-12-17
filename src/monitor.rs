@@ -477,7 +477,9 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
         })?;
     let invalid = || unconfirmed_mark("Invalid mark reply from the monitoring session");
     if bytes.len() > LIMIT as usize {
-        return Err(invalid());
+        return Err(unconfirmed_mark(&format!(
+            "The mark reply exceeds the {LIMIT}-byte limit"
+        )));
     }
     if bytes.is_empty() {
         return Err(unconfirmed_mark(
@@ -1696,13 +1698,22 @@ mod tests {
             r#"{"mark_id":1,"requested_ns":[-120000000001,0]}"#,
             r#"{"mark_id":1,"requested_ns":[-1000000000,60000000001]}"#,
             r#"{"mark_id":1,"requested_ns":[-1000000000,0],"error":"conflict"}"#,
-            &format!("{minimum:1025}"),
         ] {
             assert_eq!(
                 read_mark_reply(reply.as_bytes()).unwrap_err().0,
                 1,
                 "{reply}"
             );
+        }
+
+        let rejection = json!({"error": format!("PRIVATE {}", "x".repeat(1024))}).to_string();
+        for reply in [format!("{minimum:1025}"), rejection] {
+            let (code, message) = read_mark_reply(reply.as_bytes()).unwrap_err();
+            assert_eq!(code, 1);
+            assert!(message.starts_with("The mark reply exceeds the 1024-byte limit."));
+            assert!(message.contains("Saved mark"));
+            assert!(message.contains("may have been accepted"));
+            assert!(!message.contains("PRIVATE"));
         }
     }
 
