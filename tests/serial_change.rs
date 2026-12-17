@@ -260,6 +260,12 @@ fn marked_window(stop: Stop, after: &str) -> (i32, Value, Vec<Value>) {
         assert_eq!(error.matches("saved marks").count(), 1);
         assert!(progress.contains(error), "{progress}");
     }
+    let mut files: Vec<_> = fs::read_dir(dir.join("cuts/1"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["events.jsonl", "manifest.json"]);
     assert_mode("cuts/1", 0o700);
     assert_mode("cuts/1/events.jsonl", 0o600);
     assert_mode("cuts/1/manifest.json", 0o600);
