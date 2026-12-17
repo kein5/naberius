@@ -471,7 +471,11 @@ fn read_mark_reply(reader: impl Read) -> crate::Outcome {
         .read_to_end(&mut bytes)
         .map_err(|err| match err.kind() {
             io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => {
-                unconfirmed_mark("Timed out waiting for the mark reply")
+                unconfirmed_mark(if bytes.is_empty() {
+                    "Timed out waiting for the mark reply"
+                } else {
+                    "Timed out waiting for the mark reply to finish"
+                })
             }
             _ => unconfirmed_mark(&format!("Could not read the mark reply ({err})")),
         })?;
@@ -1784,7 +1788,21 @@ mod tests {
             .unwrap();
         let (code, message) = read_mark_reply(&reader).unwrap_err();
         assert_eq!(code, 1);
-        assert!(message.contains("Timed out"), "{message}");
+        assert!(
+            message.starts_with("Timed out waiting for the mark reply."),
+            "{message}"
+        );
+        assert!(message.contains("Saved mark"));
+        assert!(message.contains("separate mark with a new timestamp"));
+
+        writer.write_all(br#"{"error":"PRIVATE"#).unwrap();
+        let (code, message) = read_mark_reply(&reader).unwrap_err();
+        assert_eq!(code, 1);
+        assert!(
+            message.starts_with("Timed out waiting for the mark reply to finish."),
+            "{message}"
+        );
+        assert!(!message.contains("PRIVATE"), "{message}");
         assert!(message.contains("Saved mark"));
         assert!(message.contains("separate mark with a new timestamp"));
 
