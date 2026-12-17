@@ -2,7 +2,7 @@ use crate::recorder::{Kind, Op, Record, Source, State};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fmt::{self, Write as _},
     fs,
     io::{self, BufRead, BufReader, BufWriter, Write},
@@ -312,7 +312,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut removal = None;
     let mut addition = None;
     let mut nearest_link: Option<(Record, usize)> = None;
-    let mut mark_ids = BTreeSet::new();
+    let mut mark_lines = BTreeMap::new();
     let mut mark_position = None;
     let mut gaps = 0u64;
     let mut overflow_gaps = 0u64;
@@ -561,11 +561,13 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                         "Expected t_ns to be zero for the mark identified by manifest.json.",
                     ));
                 }
-                if !mark_ids.insert(r.object_id) {
-                    return Err(invalid_mark("Found a duplicate object_id among marks."));
+                if let Some(first_line) = mark_lines.insert(r.object_id, index + 1) {
+                    return Err(invalid_mark(&format!(
+                        "Found a duplicate object_id among marks. The first mark with this ID is on line {first_line}."
+                    )));
                 }
                 if r.object_id == m.mark_id {
-                    mark_position = Some((mark_ids.len(), index + 2));
+                    mark_position = Some((mark_lines.len(), index + 2));
                 }
             }
             (Kind::Trial, op) if !matches!(op, Op::Start | Op::Stop) => {
@@ -671,7 +673,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let Some((mark_position, mark_line)) = mark_position else {
         let message = if last.is_none() {
             "events.jsonl is empty. Check that the capture was fully saved or copied."
-        } else if mark_ids.is_empty() {
+        } else if mark_lines.is_empty() {
             "events.jsonl contains no mark rows. Check that the capture was fully saved or copied."
         } else {
             "No mark in events.jsonl matches mark_id in manifest.json. Check that both files came from the same saved mark."
@@ -899,11 +901,11 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let [first, last] = m.actual_ns.map(ms);
         format!("\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms.")
     };
-    if mark_ids.len() > 1 {
+    if mark_lines.len() > 1 {
         write!(
             coverage,
             "\n\nThe time reference for this window is mark {mark_position} of {} in timeline.csv (line {mark_line}).",
-            mark_ids.len()
+            mark_lines.len()
         )
         .expect("writing to a String cannot fail");
     }
@@ -3079,7 +3081,13 @@ mod tests {
         let other = Record::new(1, Kind::Mark, Op::Dropout, 993811);
         let zip = root.join("report.zip");
         for (id, op, reason) in [
-            (993811, Op::Dropout, Some("duplicate object_id")),
+            (
+                993811,
+                Op::Dropout,
+                Some(
+                    "Found a duplicate object_id among marks. The first mark with this ID is on line 2.",
+                ),
+            ),
             (0, Op::Dropout, Some("positive object_id")),
             (3, Op::Add, Some("dropout")),
             (1, Op::Dropout, Some("t_ns")),
@@ -3102,6 +3110,33 @@ mod tests {
                 }
             }
             assert_eq!(zip.exists(), reason.is_none());
+        }
+    }
+
+    #[test]
+    fn duplicate_reference_mark_locates_both_rows_without_echoing_the_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":993811,"requested_ns":[-1000000000,0],
+            "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"complete"});
+        fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+        let node = Record::new(0, Kind::Node, Op::Snapshot, 1);
+        let mark = Record::new(0, Kind::Mark, Op::Dropout, 993811);
+        let mut rows = String::new();
+        for (seq, mut row) in (1..).zip([node, node, mark, node, mark]) {
+            row.seq = seq;
+            writeln!(rows, "{}", json!(row)).unwrap();
+        }
+        fs::write(root.join("events.jsonl"), rows).unwrap();
+        for output in [None, Some(zip.as_path())] {
+            let err = run(root, output).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                err.to_string(),
+                "Invalid mark in events.jsonl at line 5. Found a duplicate object_id among marks. The first mark with this ID is on line 3."
+            );
+            assert!(!zip.exists());
         }
     }
 
