@@ -122,6 +122,8 @@ If the window contains no load samples, CPU and memory usage are unknown. If the
 
 When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Each reported reading includes its line number in `timeline.csv`, so you can distinguish samples with the same timestamp. The report tells you if the peak CPU reading spans the mark. If the peak does not span the mark, the report also gives the average and time range of the first CPU reading that spans it, if any. For each of these readings, the report notes if the measurement began before the saved window. A high reading alone cannot explain a dropout.
 
+When one link removal precedes one addition in the same recording epoch without gaps, the report labels missing endpoints as `unknown`. For example, `A2 to unknown` means the source is A2 and the destination is unknown. A shared source alone cannot establish that the same path reconnected.
+
 In a window without gaps, `report.md` gives the `timeline.csv` line number for a single link addition or removal. If there is one of each, it lists both lines. When the timestamps match, the row order alone cannot tell you which event happened first.
 
 If the window has no gaps and contains multiple link additions or multiple removals, the report points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. The report shows the source and destination aliases when known. Use the line number to find the exact event even if the same link alias appears several times.

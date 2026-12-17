@@ -813,11 +813,20 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     alias(dest),
                     milliseconds(new.t_ns)
                 ),
-                _ => format!(
-                    "\n\nThe timeline records a removal at {} ms and an addition at {} ms. At least one link endpoint is unknown, so the two events cannot be matched to the same path.",
-                    milliseconds(old.t_ns),
-                    milliseconds(new.t_ns)
-                ),
+                _ => {
+                    let endpoint = |id: Option<u64>| {
+                        id.map_or_else(|| "unknown".to_owned(), |id| format!("A{}", alias(id)))
+                    };
+                    format!(
+                        "\n\nThe timeline records a removal ({} to {}) at {} ms and an addition ({} to {}) at {} ms. At least one link endpoint is unknown, so the two events cannot be matched to the same path.",
+                        endpoint(old.from),
+                        endpoint(old.to),
+                        milliseconds(old.t_ns),
+                        endpoint(new.from),
+                        endpoint(new.to),
+                        milliseconds(new.t_ns)
+                    )
+                }
             }
         }
         _ => String::new(),
@@ -2019,13 +2028,62 @@ mod tests {
         assert!(separate.contains("A5 to A6 at 0.000001 ms"));
         assert!(separate.contains("different sources and destinations"));
         let incomplete = "At least one link endpoint is unknown";
-        for (first, second) in [
-            (unknown(remove), add),
-            (remove, Record { to: None, ..add }),
-            (unknown(remove), unknown(add)),
+        for (removed, added, removed_path, added_path) in [
+            (
+                (None, Some(5)),
+                (Some(4), Some(5)),
+                "unknown to A2",
+                "A4 to A2",
+            ),
+            (
+                (Some(4), Some(5)),
+                (Some(4), None),
+                "A2 to A3",
+                "A2 to unknown",
+            ),
+            (
+                (None, Some(5)),
+                (None, Some(5)),
+                "unknown to A2",
+                "unknown to A2",
+            ),
+            (
+                (Some(4), None),
+                (Some(6), Some(8)),
+                "A2 to unknown",
+                "A4 to A5",
+            ),
+            (
+                (None, Some(5)),
+                (Some(6), None),
+                "unknown to A2",
+                "A4 to unknown",
+            ),
+            (
+                (None, None),
+                (None, None),
+                "unknown to unknown",
+                "unknown to unknown",
+            ),
         ] {
-            let body = report(&[first, mark, second]);
-            assert!(body.contains(incomplete), "{body}");
+            let body = report(&[
+                Record {
+                    from: removed.0,
+                    to: removed.1,
+                    ..remove
+                },
+                mark,
+                Record {
+                    from: added.0,
+                    to: added.1,
+                    ..add
+                },
+            ]);
+            let expected = format!(
+                "\n\nThe timeline records a removal ({removed_path}) at -800.000000 ms and an addition ({added_path}) at 0.000001 ms. At least one link endpoint is unknown, so the two events cannot be matched to the same path.{}",
+                lines(2, 4)
+            );
+            assert!(body.contains(&expected), "expected: {expected}\n{body}");
             assert!(!body.contains("observed interval"));
         }
         assert!(!report(&[unknown(remove), gap, mark, add]).contains(incomplete));
