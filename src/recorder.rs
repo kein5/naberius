@@ -266,7 +266,7 @@ impl Recorder {
     pub fn mark(&mut self, now: i64) -> Result<u64, &'static str> {
         if self.active.len() >= 4 {
             return Err(
-                "Mark rejected: four windows already open. Wait for 'Saved mark' in naberius diagnose. A later mark will have a new timestamp.",
+                "Mark rejected: four windows already open. This request was not queued. Wait for 'Saved mark' in naberius diagnose. A later mark will have a new timestamp.",
             );
         }
         self.expire(now);
