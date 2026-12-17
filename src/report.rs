@@ -720,14 +720,22 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 json!(gap.op).as_str().unwrap()
             )
         }
-        (1, 0, None, Some(link), _) | (0, 1, None, _, Some(link)) => {
-            let (_, line) = nearest_link.expect("counted link notifications");
+        (1, 0, None, _, _) | (0, 1, None, _, _) | (2.., _, None, _, _) | (_, 2.., None, _, _) => {
+            let repeated = removed > 1 || added > 1;
+            let (link, line) = nearest_link.expect("counted link notifications");
             let action = if link.op == Op::Add {
                 "addition"
             } else {
                 "removal"
             };
-            let mut note = format!("\n\nThe timeline records a link {action}");
+            let mut note = if repeated {
+                format!(
+                    "\n\nOf the link additions and removals, the event nearest the mark was the {action} of A{}",
+                    aliases[&(link.epoch, link.object_id)]
+                )
+            } else {
+                format!("\n\nThe timeline records a link {action}")
+            };
             if let Some(from) = link.from {
                 write!(note, " from A{}", aliases[&(link.epoch, from)]).unwrap();
             }
@@ -740,6 +748,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                 milliseconds(link.t_ns)
             )
             .unwrap();
+            if repeated {
+                note.push_str(" Compare the endpoints to check which links changed.");
+            }
             note
         }
         (1, 1, None, Some(old), Some(new)) if separate_epochs => format!(
@@ -808,19 +819,6 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     milliseconds(new.t_ns)
                 ),
             }
-        }
-        (2.., _, None, _, _) | (_, 2.., None, _, _) => {
-            let (link, line) = nearest_link.expect("counted link notifications");
-            let action = if link.op == Op::Add {
-                "addition"
-            } else {
-                "removal"
-            };
-            format!(
-                "\n\nOf the link additions and removals, the event nearest the mark was the {action} of A{} at {} ms on line {line} of timeline.csv. Compare the endpoints to check which links changed.",
-                aliases[&(link.epoch, link.object_id)],
-                milliseconds(link.t_ns)
-            )
         }
         _ => String::new(),
     };
@@ -1907,15 +1905,24 @@ mod tests {
             object_id: 7,
             ..remove
         };
-        let repeated = report(&[remove, near, mark, add]);
-        assert!(
-            repeated.contains(
-                "nearest the mark was the removal of A4 at -0.000001 ms on line 3 of timeline.csv"
-            ),
-            "{repeated}"
-        );
-        assert!(!repeated.contains("observed interval"));
-        assert!(!repeated.contains(pair_lines));
+        for (from, to, endpoints) in [
+            (Some(4), Some(5), " from A2 to A3"),
+            (Some(6), Some(8), " from A5 to A6"),
+            (Some(6), None, " from A5"),
+            (None, Some(6), " to A5"),
+            (None, None, ""),
+        ] {
+            let near = Record { from, to, ..near };
+            for op in [Op::Add, Op::Remove] {
+                let repeated = report(&[remove, near, mark, Record { op, ..add }]);
+                let expected = format!(
+                    "nearest the mark was the removal of A4{endpoints} at -0.000001 ms on line 3 of timeline.csv."
+                );
+                assert!(repeated.contains(&expected), "{repeated}");
+                assert!(!repeated.contains("observed interval"));
+                assert!(!repeated.contains(pair_lines));
+            }
+        }
         assert!(!report(&[remove, gap, mark, add]).contains(pair_lines));
         let earlier_add = Record { t_ns: -2, ..add };
         let change = Record {
@@ -1924,10 +1931,15 @@ mod tests {
             op: Op::Change,
             ..add
         };
-        let repeated = report(&[earlier_add, mark, change, add]);
+        let swapped = Record {
+            from: add.to,
+            to: add.from,
+            ..add
+        };
+        let repeated = report(&[earlier_add, mark, change, swapped]);
         assert!(
             repeated.contains(
-                "nearest the mark was the addition of A1 at 0.000001 ms on line 5 of timeline.csv"
+                "nearest the mark was the addition of A1 from A3 to A2 at 0.000001 ms on line 5 of timeline.csv."
             ),
             "{repeated}"
         );

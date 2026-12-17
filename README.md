@@ -124,7 +124,7 @@ When all load samples cover the whole PC, `report.md` shows the highest availabl
 
 In a window without gaps, `report.md` gives the `timeline.csv` line number for a single link addition or removal. If there is one of each, it lists both lines. When the timestamps match, the row order alone cannot tell you which event happened first.
 
-If the window has no gaps and contains multiple link additions or multiple removals, the report points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. Use the line number to check the endpoints even if the same link alias appears several times.
+If the window has no gaps and contains multiple link additions or multiple removals, the report points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. The report shows the source and destination aliases when known. Use the line number to find the exact event even if the same link alias appears several times.
 
 To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order. When there are multiple updates, the report counts how many appear before and after the reference mark in `timeline.csv`. It uses row order for matching timestamps and excludes snapshots. These counts describe updates to the default input reference, even if the app kept using the same device.
 
