@@ -67,6 +67,9 @@ pub(crate) enum Inspector {
         session: Option<u32>,
     },
     /// Preview or export a redacted report for one saved mark
+    #[command(
+        after_help = "Examples:\n  naberius report ./cuts/1 --preview\n  naberius report ./cuts/1 --redact --out diagnostic.zip"
+    )]
     Report {
         /// Directory for a single mark (e.g. ./cuts/1)
         dir: PathBuf,
