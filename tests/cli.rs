@@ -475,6 +475,45 @@ fn saved_capture() -> tempfile::TempDir {
 }
 
 #[test]
+fn report_explains_when_the_zip_parent_is_missing_or_a_file() {
+    let dir = saved_capture();
+    let parent = dir.path().join("PRIVATE-parent");
+    let export = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .current_dir(dir.path())
+            .args([
+                "report",
+                ".",
+                "--redact",
+                "--out",
+                "PRIVATE-parent/report.zip",
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let error = payload["error"].as_str().unwrap().to_owned();
+        assert_eq!(String::from_utf8(output.stderr).unwrap().trim(), error);
+        assert!(
+            error.contains("--out") && !error.contains("PRIVATE"),
+            "{error}"
+        );
+        error
+    };
+    let missing = export();
+    assert!(
+        missing.contains("existing directory") && !missing.contains("uses a file"),
+        "{missing}"
+    );
+    assert!(!parent.exists());
+    std::fs::write(&parent, "sentinel").unwrap();
+    let file = export();
+    assert!(file.contains("uses a file as a parent directory"), "{file}");
+    assert_eq!(std::fs::read_to_string(&parent).unwrap(), "sentinel");
+}
+
+#[test]
 fn report_explains_when_the_zip_destination_is_a_directory() {
     let dir = saved_capture();
     let destination = dir.path().join("PRIVATE-output");
