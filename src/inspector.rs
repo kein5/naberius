@@ -68,7 +68,7 @@ pub(crate) enum Inspector {
     },
     /// Preview or export a redacted report for one saved mark
     Report {
-        /// Directory for a single mark (e.g. ./cuts/1)
+        /// Directory for a single saved mark (e.g. ./cuts/1) containing manifest.json and events.jsonl
         dir: PathBuf,
         /// Show the redacted files and excluded categories without writing a ZIP
         #[arg(
