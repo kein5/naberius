@@ -565,6 +565,62 @@ fn report_summaries_match_the_preview_and_exported_files() {
 }
 
 #[test]
+fn concurrent_exports_to_one_new_zip_publish_exactly_one_report() {
+    use std::process::Stdio;
+
+    let actuals = [[-1_000_000_000, 0], [0, 0]];
+    let captures = actuals.map(|actual| {
+        let dir = saved_capture();
+        let path = dir.path().join("manifest.json");
+        let mut manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        manifest["actual_ns"] = serde_json::json!(actual);
+        std::fs::write(&path, manifest.to_string()).unwrap();
+        dir
+    });
+    let out = tempfile::tempdir().unwrap();
+    let zip = out.path().join("PRIVATE.zip");
+    let children = captures.each_ref().map(|capture| {
+        Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .arg("report")
+            .arg(capture.path())
+            .args(["--json", "--redact", "--out"])
+            .arg(&zip)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    });
+    let outputs = children.map(|child| child.wait_with_output().unwrap());
+    let codes = outputs.each_ref().map(|output| output.status.code());
+    assert!(
+        matches!(codes, [Some(0), Some(1)] | [Some(1), Some(0)]),
+        "{outputs:?}"
+    );
+    let winner = codes.iter().position(|&code| code == Some(0)).unwrap();
+    let loser = &outputs[1 - winner];
+    let payload: serde_json::Value = serde_json::from_slice(&loser.stdout).unwrap();
+    let error = payload["error"].as_str().unwrap();
+    assert!(
+        error.contains("already exists") && error.contains("--out"),
+        "{error}"
+    );
+    assert!(!payload.to_string().contains("PRIVATE"));
+    assert_eq!(String::from_utf8_lossy(&loser.stderr).trim(), error);
+
+    let names: Vec<_> = std::fs::read_dir(out.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["PRIVATE.zip"]);
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip).unwrap()).unwrap();
+    assert_eq!(archive.len(), 3);
+    let manifest: serde_json::Value =
+        serde_json::from_reader(archive.by_name("manifest.json").unwrap()).unwrap();
+    assert_eq!(manifest["actual_ns"], serde_json::json!(actuals[winner]));
+}
+
+#[test]
 fn bench_run_requires_nonblank_identifiers_before_checking_availability() {
     let run = |values: [&str; 3]| {
         Command::new(env!("CARGO_BIN_EXE_naberius"))
