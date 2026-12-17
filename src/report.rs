@@ -226,10 +226,15 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     "Capture directory not found. Check the path for a single saved mark (e.g. ./cuts/1) and wait for 'Saved mark' in naberius diagnose.",
                 )
             } else if err.kind() == io::ErrorKind::NotFound {
+                let hint = if name == "events.jsonl" {
+                    " If you copied the capture, copy both manifest.json and events.jsonl from the same mark."
+                } else {
+                    ""
+                };
                 io::Error::new(
                     err.kind(),
                     format!(
-                        "Missing {name}. Use the directory for a single saved mark (e.g. ./cuts/1)."
+                        "Missing {name}. Use the directory for a single saved mark (e.g. ./cuts/1).{hint}"
                     ),
                 )
             } else if err.raw_os_error().is_some() {

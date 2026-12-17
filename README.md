@@ -69,6 +69,8 @@ If you omit `--session`, `target/debug/naberius mark --event dropout --json` sen
 
 If the audio cuts out again, run the same mark command for each dropout. Even when recording windows overlap, each accepted mark gets its own directory (`./cuts/1`, `./cuts/2`, and so on). Wait for `Saved mark` for each one before stopping the monitor.
 
+To run `report` on another computer, copy `manifest.json` and `events.jsonl` together from the same saved mark directory. Keep both files private. Use the redacted ZIP below when sharing a report.
+
 If `mark` says the mark may have been accepted, check the first terminal for `Saved mark` before retrying. The monitor can save a mark even if the reply never reaches you. Retrying can mark the same dropout twice, each time with a different timestamp.
 
 If `mark` says the monitor could not save an earlier mark, the new mark was rejected (exit status `4`). Check the `diagnose` terminal for the save error and the IDs it did save. Start a new session with a fresh output directory.

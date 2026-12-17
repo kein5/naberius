@@ -175,7 +175,10 @@ fn report_guides_users_to_a_complete_capture_directory() {
         .to_string(),
     )
     .unwrap();
-    check_input(".", "Missing events.jsonl");
+    check_input(
+        ".",
+        "Missing events.jsonl. Use the directory for a single saved mark (e.g. ./cuts/1). If you copied the capture, copy both manifest.json and events.jsonl from the same mark.",
+    );
     check_input("manifest.json", "directory path");
     let events = dir.path().join("events.jsonl");
     #[cfg(unix)]
