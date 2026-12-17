@@ -124,6 +124,8 @@ If Inspector loses track of the node or link before it records either event, the
 
 If the window contains no load samples, CPU and memory usage are unknown. If the capture does not identify every sample as PC-wide, the report skips the PC-wide summary.
 
+When this happens, `report.md` points to the first sample in `timeline.csv` that the capture does not identify as PC-wide. You can still check the individual readings there.
+
 When all load samples cover the whole PC, `report.md` shows the highest available CPU and memory readings and the first time each was recorded relative to the mark. Each reported reading includes its line number in `timeline.csv`, so you can distinguish samples with the same timestamp. The report tells you if the peak CPU reading spans the mark. If the peak does not span the mark, the report also gives the average and time range of the first CPU reading that spans it, if any. For each of these readings, the report notes if the measurement began before the saved window. A high reading alone cannot explain a dropout.
 
 In a window without gaps, `report.md` gives the `timeline.csv` line number for a single link addition or removal. If there is one of each, it lists both lines. When the timestamps match, the row order alone cannot tell you which event happened first.
