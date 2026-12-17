@@ -37,6 +37,9 @@ pub(crate) fn parse_session(value: &str) -> Result<u32, &'static str> {
 #[derive(Subcommand)]
 pub(crate) enum Inspector {
     /// List PipeWire nodes, links and the default input on Linux
+    #[command(
+        after_help = "Run without --target to list visible nodes. With --target, use an exact\napplication name, node name or serial such as serial:49. If no nodes or\nmultiple nodes match, doctor exits with status 4. With --json, check\ntarget_selection.nodes for matches and target_selection.hint for advice."
+    )]
     Doctor {
         /// Filter by application name, node name or serial number (e.g. serial:49)
         #[arg(long, value_parser = crate::parse_target)]

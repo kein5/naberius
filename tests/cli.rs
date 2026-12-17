@@ -27,6 +27,28 @@ fn json_usage_errors_keep_diagnostics_on_stderr() {
 }
 
 #[test]
+fn doctor_help_explains_target_selection() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["doctor", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        for guidance in [
+            "Run without --target to list visible nodes.",
+            "use an exact application name, node name or serial such as serial:49.",
+            "If no nodes or multiple nodes match, doctor exits with status 4.",
+            "With --json, check target_selection.nodes for matches and target_selection.hint for advice.",
+        ] {
+            assert!(help.contains(guidance), "{flag}: {help}");
+        }
+    }
+}
+
+#[test]
 fn invalid_targets_explain_all_selector_forms() {
     for args in [
         &["doctor", "--target="][..],
