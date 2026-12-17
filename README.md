@@ -116,6 +116,8 @@ If a window contains several marks, `report.md` gives the line number of the mar
 
 These are the default settings. If the default input changed just before a connection dropped, try pinning the input in your app and repeating the call. The timeline can't tell you how long the other person heard silence.
 
+If the saved window starts late or ends early, `report.md` shows the difference from the requested start or end time in milliseconds. For example, if you requested 30 seconds before the mark and saved 28, the window starts 2000 ms later than requested. Gaps within the saved window are reported separately.
+
 When a node or link shows an error, `report.md` gives the line number of the first observed error in `timeline.csv`. An error in a snapshot may have started earlier. When the capture tracks that node or link continuously, the report also gives the line number of its next `active` state or its removal, whichever comes first. An `active` state alone cannot confirm that audio resumed.
 
 If the window contains no load samples, CPU and memory usage are unknown. If the capture does not identify every sample as PC-wide, the report skips the PC-wide summary.

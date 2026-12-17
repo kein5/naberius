@@ -908,7 +908,26 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         let ms = |ns: i64| ns as f64 / 1e6;
         let [start, end] = m.requested_ns.map(ms);
         let [first, last] = m.actual_ns.map(ms);
-        format!("\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms.")
+        let mut note = format!(
+            "\n\nPartial window. Requested {start} to {end} ms. Recorded {first} to {last} ms."
+        );
+        if lo > m.requested_ns[0] {
+            write!(
+                note,
+                " The window starts {} ms later than requested.",
+                ms(lo - m.requested_ns[0])
+            )
+            .unwrap();
+        }
+        if hi < m.requested_ns[1] {
+            write!(
+                note,
+                " The window ends {} ms earlier than requested.",
+                ms(m.requested_ns[1] - hi)
+            )
+            .unwrap();
+        }
+        note
     };
     if mark_ids.len() > 1 {
         write!(
@@ -3322,54 +3341,76 @@ mod tests {
     fn window_coverage_and_stop_reason_are_independent() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
-        fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
+        let gap = json!(Record::new(0, Kind::Gap, Op::Lost, 0));
+        let mut mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
+        mark.seq = 1;
+        let mark = json!(mark);
         for (actual, stop, expected) in [
             (
                 [-800_000_000, 100_000_000],
                 "complete",
-                "Recorded -800 to 100 ms.",
+                "Recorded -800 to 100 ms. The window starts 200 ms later than requested.",
             ),
             (
                 [-1_000_000_000, 250_000],
                 "interrupted",
-                "Recorded -1000 to 0.25 ms.",
+                "Recorded -1000 to 0.25 ms. The window ends 99.75 ms earlier than requested.",
             ),
-            ([0, 0], "interrupted", "Recorded 0 to 0 ms."),
-            ([0, 0], "disconnected", "Recorded 0 to 0 ms."),
+            (
+                [-999_999_999, 99_999_999],
+                "complete",
+                "Recorded -999.999999 to 99.999999 ms. The window starts 0.000001 ms later than requested. The window ends 0.000001 ms earlier than requested.",
+            ),
+            (
+                [0, 0],
+                "interrupted",
+                "Recorded 0 to 0 ms. The window starts 1000 ms later than requested. The window ends 100 ms earlier than requested.",
+            ),
+            (
+                [0, 0],
+                "disconnected",
+                "Recorded 0 to 0 ms. The window starts 1000 ms later than requested. The window ends 100 ms earlier than requested.",
+            ),
             ([-1_000_000_000, 100_000_000], "complete", ""),
             ([-1_000_000_000, 100_000_000], "interrupted", ""),
+            ([-1_000_000_000, 100_000_000], "disconnected", ""),
         ] {
-            let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,100000000],
-                "actual_ns":actual,"stats_available":false,"gaps":0,"stop":stop});
-            fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
-            let files = files(root).unwrap();
-            let report = &files["report.md"];
-            assert_eq!(
-                report.contains("Monitoring was interrupted."),
-                stop == "interrupted"
-            );
-            assert_eq!(
-                report.contains("Monitoring was lost."),
-                stop == "disconnected"
-            );
-            assert_eq!(
-                report.contains("Start a new monitoring session"),
-                stop == "disconnected"
-            );
-            assert!(!report.contains("Gap rows by operation"));
-            assert_eq!(report.contains("Partial window"), !expected.is_empty());
-            assert_eq!(
-                report.contains("Start monitoring earlier"),
-                actual[0] > -1_000_000_000
-            );
-            assert_eq!(
-                report.contains("Saved mark"),
-                actual[1] < 100_000_000 && stop == "interrupted"
-            );
-            if !expected.is_empty() {
-                assert!(report.contains("Requested -1000 to 100 ms."));
-                assert!(report.contains(expected));
+            for (gaps, rows) in [(0, format!("{mark}\n")), (1, format!("{gap}\n{mark}\n"))] {
+                fs::write(root.join("events.jsonl"), rows).unwrap();
+                let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,100000000],
+                    "actual_ns":actual,"stats_available":false,"gaps":gaps,"stop":stop});
+                fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
+                let files = files(root).unwrap();
+                let report = &files["report.md"];
+                assert_eq!(
+                    report.contains("Monitoring was interrupted."),
+                    stop == "interrupted"
+                );
+                assert_eq!(
+                    report.contains("Monitoring was lost."),
+                    stop == "disconnected"
+                );
+                assert_eq!(
+                    report.contains("Start a new monitoring session"),
+                    stop == "disconnected"
+                );
+                assert_eq!(report.contains("Gap rows by operation"), gaps == 1);
+                assert_eq!(report.contains("Partial window"), !expected.is_empty());
+                assert_eq!(
+                    report.contains("Start monitoring earlier"),
+                    gaps == 0 && actual[0] > -1_000_000_000
+                );
+                assert_eq!(
+                    report.contains("Saved mark"),
+                    actual[1] < 100_000_000 && stop == "interrupted"
+                );
+                let coverage = report
+                    .lines()
+                    .find_map(|line| {
+                        line.strip_prefix("Partial window. Requested -1000 to 100 ms. ")
+                    })
+                    .unwrap_or_default();
+                assert_eq!(coverage, expected);
             }
         }
     }
