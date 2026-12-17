@@ -265,11 +265,12 @@ unzip -p "$out/default.zip" timeline.csv | awk -F, -v report="$report" '
   $2=="default" && $6=="snapshot" { original=$5 }
   $2=="link" && $6=="snapshot" { connected=$4 }
   $2=="link" && ($6=="add" || $6=="remove") { rewired=1 }
-  $2=="default" && $6=="change" && $1>0 { changes++; previous=$4; current=$5 }
+  $2=="default" && $6=="change" && $1>0 { changes++; previous=$4; current=$5; change_time=$1; change_line=NR }
   END {
     exit !(original!="" && connected!="" && original!=connected && !rewired &&
            changes==1 && previous==original && current==connected &&
-           index(report, "The default input reference changed from " previous " to " current "."))
+           index(report, "The default input reference changed from " previous " to " current ".") &&
+           index(report, "The recorded update nearest the mark was at " change_time " ms on line " change_line " of timeline.csv."))
   }'
 
 # Compare notification times in the shared ZIP, independent of scheduling delays.
