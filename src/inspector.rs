@@ -80,7 +80,7 @@ pub(crate) enum Inspector {
         /// Write the redacted files to a ZIP using --out
         #[arg(long, requires = "out")]
         redact: bool,
-        /// Choose a new ZIP file path (e.g. diagnostic.zip)
+        /// Choose a new ZIP path in an existing directory (e.g. diagnostic.zip). Existing files are never overwritten
         #[arg(long, requires = "redact")]
         out: Option<PathBuf>,
     },

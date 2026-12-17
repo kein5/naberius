@@ -74,6 +74,30 @@ fn invalid_capture_windows_explain_whole_seconds_and_the_allowed_range() {
 }
 
 #[test]
+fn report_help_explains_zip_destination() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["report", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}");
+        assert!(output.stderr.is_empty(), "{flag}");
+        let help = String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for hint in [
+            "new ZIP path in an existing directory",
+            "(e.g. diagnostic.zip)",
+            "Existing files are never overwritten",
+        ] {
+            assert!(help.contains(hint), "{flag}: {help}");
+        }
+    }
+}
+
+#[test]
 fn report_out_only_requests_redact_without_suggesting_preview() {
     let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
         .args(["report", "dir", "--out", "report.zip"])
