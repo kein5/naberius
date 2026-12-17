@@ -134,6 +134,8 @@ Inspector uses `pw-dump -m -N` to follow the visible path upstream from your tar
 
 ### Check for missing observations
 
+If `gaps` in `manifest.json` differs from the number of `gap` rows in `events.jsonl`, `report` stops and shows both counts. Check that both files are complete and come from the same saved mark.
+
 In `manifest.json`, `gaps` counts the `gap` rows in `timeline.csv`. On each of those rows, read the two columns separately.
 
 - `op` gives the reason. `overflow` means the recorder or the notification queue ran out of room. `lost` means Inspector lost the target or the PipeWire subscription.
