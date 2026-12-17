@@ -676,9 +676,12 @@ fn save(
         .map_err(|err| {
             // tempfile includes the private staging path in its diagnostic.
             let kind = err.kind();
-            io::Error::new(kind, format!(
-                "could not create a temporary directory ({kind}). Check that the --out directory still exists and is writable."
-            ))
+            let message = match kind {
+                io::ErrorKind::NotFound => "the --out directory no longer exists. Restart naberius diagnose with a new output directory".to_owned(),
+                io::ErrorKind::NotADirectory => "part of the --out path is no longer a directory. Restart naberius diagnose with a new output directory".to_owned(),
+                _ => format!("could not create a temporary directory ({kind}). Check that the --out directory still exists and is writable."),
+            };
+            io::Error::new(kind, message)
         })?;
     let mut gaps = 0;
     write_capture_file(temp.path(), "events.jsonl", |file| {
@@ -1508,26 +1511,43 @@ mod tests {
     #[test]
     fn missing_output_directory_does_not_expose_the_mark_staging_path() {
         let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("PRIVATE");
-        let mut recorder = Recorder::new(0, SECOND, SECOND);
-        recorder.mark(0).unwrap();
-        let mut saved = vec![];
-        let (code, error) = save_windows(
-            &mut recorder,
-            SECOND + 1,
-            None,
-            &out,
-            None,
-            [-SECOND, SECOND],
-            &mut saved,
-        )
-        .unwrap_err();
-        assert_eq!(code, 1);
-        assert!(error.contains("Could not save mark 1"));
-        assert!(!error.contains("PRIVATE"), "{error}");
-        assert!(error.contains("--out"), "{error}");
-        assert!(saved.is_empty());
-        assert!(!out.exists());
+        let sentinel = dir.path().join("PRIVATE-FILE");
+        fs::write(&sentinel, "sentinel").unwrap();
+        for (out, problem) in [
+            (
+                dir.path().join("PRIVATE"),
+                "the --out directory no longer exists",
+            ),
+            (
+                sentinel.join("cuts"),
+                "part of the --out path is no longer a directory",
+            ),
+        ] {
+            let mut recorder = Recorder::new(0, SECOND, SECOND);
+            recorder.mark(0).unwrap();
+            let mut saved = vec![];
+            let (code, error) = save_windows(
+                &mut recorder,
+                SECOND + 1,
+                None,
+                &out,
+                None,
+                [-SECOND, SECOND],
+                &mut saved,
+            )
+            .unwrap_err();
+            assert_eq!(code, 1);
+            assert!(error.contains("Could not save mark 1"), "{error}");
+            assert!(error.contains(problem), "{error}");
+            assert!(
+                error.contains("Restart naberius diagnose with a new output directory"),
+                "{error}"
+            );
+            assert!(!error.contains("PRIVATE"), "{error}");
+            assert!(saved.is_empty());
+            assert!(!out.exists());
+        }
+        assert_eq!(fs::read_to_string(&sentinel).unwrap(), "sentinel");
     }
 
     #[test]
