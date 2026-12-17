@@ -269,10 +269,12 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let [lo, hi] = m.actual_ns;
     if !crate::inspector::valid_requested_window(m.requested_ns) {
         use crate::inspector::{MAX_AFTER, MAX_BEFORE, MIN_BEFORE};
+        let start_valid = crate::inspector::valid_requested_window([m.requested_ns[0], 0]);
+        let index = if start_valid { 1 } else { 0 };
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "Invalid requested_ns in manifest.json. Expected nanosecond offsets spanning {MIN_BEFORE} to {MAX_BEFORE} seconds before the mark and 0 to {MAX_AFTER} seconds after it."
+                "Invalid requested_ns in manifest.json. Check requested_ns[{index}]. Expected nanosecond offsets spanning {MIN_BEFORE} to {MAX_BEFORE} seconds before the mark and 0 to {MAX_AFTER} seconds after it."
             ),
         ));
     }
@@ -3250,21 +3252,33 @@ mod tests {
         let root = dir.path();
         let mark = Record::new(0, Kind::Mark, Op::Dropout, 1);
         fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
-        for (start, end, valid) in [
-            (-1_000_000_000_i64, 0_i64, true),
-            (-120_000_000_000, 60_000_000_000, true),
-            (-999_999_999, 0, false),
-            (-120_000_000_001, 0, false),
-            (-1_000_000_000, 60_000_000_001, false),
-            (i64::MIN, i64::MAX, false),
+        for (start, end, invalid) in [
+            (-1_000_000_000_i64, 0_i64, None),
+            (-120_000_000_000, 60_000_000_000, None),
+            (-999_999_999, 0, Some(0)),
+            (-120_000_000_001, 0, Some(0)),
+            (-1_000_000_000, 60_000_000_001, Some(1)),
+            (-1_000_000_000, -1, Some(1)),
+            (i64::MIN, i64::MAX, Some(0)),
         ] {
             let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[start,end],
                 "actual_ns":[0,0],"stats_available":false,"gaps":0,"stop":"interrupted"});
             fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
             let out = root.join(format!("{start}-{end}.zip"));
-            assert_eq!(run(root, None).is_ok(), valid, "{start}..{end}");
-            assert_eq!(run(root, Some(&out)).is_ok(), valid, "{start}..{end}");
-            assert_eq!(out.exists(), valid);
+            for output in [None, Some(out.as_path())] {
+                let result = run(root, output);
+                let Some(index) = invalid else {
+                    assert!(result.is_ok(), "{start}..{end}");
+                    continue;
+                };
+                let err = result.unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{start}..{end}");
+                let message = err.to_string();
+                for part in [format!("requested_ns[{index}]"), "nanosecond".into()] {
+                    assert!(message.contains(&part), "{start}..{end}: {message}");
+                }
+            }
+            assert_eq!(out.exists(), invalid.is_none());
         }
     }
 
