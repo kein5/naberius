@@ -192,13 +192,12 @@ for id in {1..4}; do
   [[ $manifest == *'"stop":"interrupted"'* ]]
   report=$(unzip -p "$out/$id.zip" report.md)
   [[ $report == *'Partial window.'* && $report == *'Monitoring was interrupted.'* ]]
-  [[ $report == *"mark $id of 4 in timeline.csv"* ]]
-  unzip -p "$out/$id.zip" timeline.csv | awk -F, -v id="$id" '
+  unzip -p "$out/$id.zip" timeline.csv | awk -F, -v id="$id" -v report="$report" '
     $2=="mark" {
       count++
       if ($1 == "" || $6 != "dropout") bad=1
       if (count < id && $1 >= 0) bad=1
-      if (count == id && $1 != 0) bad=1
+      if (count == id && ($1 != 0 || !index(report, "mark " id " of 4 in timeline.csv (line " NR ")."))) bad=1
       if (count > id && $1 <= 0) bad=1
     }
     END { exit (bad || count != 4) }'
