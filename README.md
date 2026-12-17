@@ -126,7 +126,9 @@ In a window without gaps, `report.md` gives the `timeline.csv` line number for a
 
 If the window has no gaps and contains multiple link additions or multiple removals, the report points to the addition or removal closest to the mark. For a tie, it uses the first row in timeline order. The report shows the source and destination aliases when known. Use the line number to find the exact event even if the same link alias appears several times.
 
-To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order. When there are multiple updates, the report counts how many appear before and after the reference mark in `timeline.csv`. It uses row order for matching timestamps and excludes snapshots. These counts describe updates to the default input reference, even if the app kept using the same device.
+To find the default input update nearest the mark, use the line number in `report.md`. If two updates are equally close, the report points to the first in timeline order. When the update and mark share a timestamp, the report tells you which row comes first in the CSV.
+
+When there are multiple updates, the report counts how many appear before and after the reference mark in `timeline.csv`. It uses row order for matching timestamps and excludes snapshots. These counts describe updates to the default input reference, even if the app kept using the same device.
 
 In `timeline.csv`, a `default` change shows the previous input in `from` and the new input in `to` when Inspector can identify them. If both columns show the same alias, the update still points to the same node. If several nodes share a name, Inspector leaves that input blank. If the nearest default input update has a blank `from` or `to` on a `change` row, `report.md` identifies the unresolved side and shows any known alias. Check the `link` rows to see whether the app’s connection changed too.
 
