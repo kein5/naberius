@@ -692,7 +692,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     if gaps != m.gaps {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "The gaps count in manifest.json differs from the number of gap rows in events.jsonl. Check that both files are complete and belong together.",
+            format!(
+                "Gap row counts differ. The gaps field in manifest.json is {} and the count in events.jsonl is {gaps}. Check that both files are complete and belong together.",
+                m.gaps
+            ),
         ));
     }
     let (removal, removed_line) = removal.unzip();
@@ -3142,14 +3145,26 @@ mod tests {
                 "actual_ns":[-2,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
             fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
             let preview = run(root, None);
-            assert_eq!(preview.is_ok(), gaps == 2);
-            if let Ok(result) = preview {
+            let export = run(root, Some(&zip));
+            assert_eq!(zip.exists(), gaps == 2);
+            if gaps == 2 {
+                let result = preview.unwrap();
                 let body = result["files"]["report.md"].as_str().unwrap();
                 assert!(body.contains("Gap rows by operation (`overflow` 1, `lost` 1)"));
                 assert!(body.contains("unknown. At least 1 event was lost."));
+                export.unwrap();
+                continue;
             }
-            assert_eq!(run(root, Some(&zip)).is_ok(), gaps == 2);
-            assert_eq!(zip.exists(), gaps == 2);
+            for result in [preview, export] {
+                let err = result.unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(
+                    err.to_string(),
+                    format!(
+                        "Gap row counts differ. The gaps field in manifest.json is {gaps} and the count in events.jsonl is 2. Check that both files are complete and belong together."
+                    )
+                );
+            }
         }
     }
 
