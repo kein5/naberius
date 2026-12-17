@@ -895,3 +895,25 @@ fn malformed_mark_replies_leave_acceptance_unconfirmed() {
         std::fs::remove_file(path).unwrap();
     }
 }
+
+#[test]
+fn diagnose_help_explains_output_directory() {
+    for flag in ["-h", "--help"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_naberius"))
+            .args(["diagnose", flag])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{flag}: {output:?}");
+        assert!(output.stderr.is_empty(), "{flag}: {output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let help = stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+        for phrase in [
+            "--out",
+            "new directory",
+            "existing writable parent",
+            "one subdirectory per saved mark",
+        ] {
+            assert!(help.contains(phrase), "{flag} lacks {phrase:?}: {help}");
+        }
+    }
+}

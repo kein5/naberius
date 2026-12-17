@@ -62,7 +62,7 @@ before pressing Ctrl+C. Stopping without a mark discards the history."
         /// Time to save after each mark (0s to 60s). With 0s, the saved window ends at the mark and monitoring continues
         #[arg(long,default_value="10s",value_parser=|s:&str|seconds(s,0,MAX_AFTER))]
         after: u8,
-        /// Create a new directory with one subdirectory per saved mark
+        /// Create a new directory under an existing writable parent, with one subdirectory per saved mark
         #[arg(long)]
         out: PathBuf,
     },
