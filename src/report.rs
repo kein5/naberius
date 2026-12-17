@@ -329,7 +329,7 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     let mut cpu_across_mark = None;
     let mut memory_readings = 0;
     let mut highest_memory = None;
-    let mut has_other_load = false;
+    let mut first_other_load_line: Option<usize> = None;
     let mut last = None;
     let mut rows = BufReader::new(open("events.jsonl")?);
     let event_error = |err| read_error("events.jsonl", err);
@@ -530,7 +530,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
                     }
                 }
             }
-            (Kind::Load, Op::Sample) => has_other_load = true,
+            (Kind::Load, Op::Sample) => {
+                first_other_load_line.get_or_insert(index + 2);
+            }
             (Kind::Load, _) => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -907,8 +909,10 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
         )
         .expect("writing to a String cannot fail");
     }
-    let load_note = if has_other_load {
-        "\n\nHost peaks are omitted because the capture does not identify every load sample as host-wide. The load rows in timeline.csv show individual readings.".to_owned()
+    let load_note = if let Some(line) = first_other_load_line {
+        format!(
+            "\n\nHost peaks are omitted. Line {line} of timeline.csv contains the first load sample not marked as host-wide. The load rows show individual readings."
+        )
     } else if host_samples == 0 {
         "\n\nNo load samples were recorded in this window. CPU and memory usage are unknown."
             .to_owned()
@@ -1713,6 +1717,7 @@ mod tests {
             source: Source::Registry,
             ..host
         };
+        let same_time_other = Record { seq: 1, ..other };
         let mut memory_only = Record::new(-1, Kind::Load, Op::Sample, 0);
         memory_only.memory_bytes = Some(0);
         let missing = Record::new(-2, Kind::Load, Op::Sample, 0);
@@ -1742,49 +1747,74 @@ mod tests {
         let cpu_zero = Some("0.0% at -0.000002 ms on line 2");
         let cpu_quarter = Some("25.0% at -0.000002 ms on line 2");
         let memory_peak = Some("4096 bytes at -0.000002 ms on line 2");
-        for (rows, expected, highest, memory_high) in [
-            (vec![mark], None, None, None),
-            (vec![other, mark], None, None, None),
-            (vec![complete, other, mark], None, None, None),
+        for (rows, expected, highest, memory_high, other_line) in [
+            (vec![mark], None, None, None, None),
+            (vec![other, mark], None, None, None, Some(2)),
+            (vec![complete, other, mark], None, None, None, Some(3)),
+            (
+                vec![complete, other, same_time_other, mark],
+                None,
+                None,
+                None,
+                Some(3),
+            ),
             (
                 vec![memory_only, mark],
                 Some((1, 0, 1)),
                 None,
                 Some("0 bytes at -0.000001 ms on line 2"),
+                None,
             ),
-            (vec![host, mark], Some((1, 1, 0)), cpu_quarter, None),
-            (vec![missing, mark], Some((1, 0, 0)), None, None),
-            (vec![complete, mark], Some((1, 1, 1)), cpu_zero, memory_peak),
+            (vec![host, mark], Some((1, 1, 0)), cpu_quarter, None, None),
+            (vec![missing, mark], Some((1, 0, 0)), None, None, None),
+            (
+                vec![complete, mark],
+                Some((1, 1, 1)),
+                cpu_zero,
+                memory_peak,
+                None,
+            ),
             (
                 vec![complete, memory_only, mark],
                 Some((2, 1, 2)),
                 cpu_zero,
                 memory_peak,
+                None,
             ),
             (
                 vec![complete, equal_memory, mark],
                 Some((2, 2, 2)),
                 cpu_zero,
                 memory_peak,
+                None,
             ),
             (
                 vec![complete, higher_memory, mark],
                 Some((2, 1, 2)),
                 cpu_zero,
                 Some("8192 bytes at -0.000001 ms on line 3"),
+                None,
             ),
             (
                 vec![host, high, mark],
                 Some((2, 2, 0)),
                 Some("87.3% over 1002.345678 ms from -1002.345679 ms to -0.000001 ms on line 3"),
                 None,
+                None,
             ),
-            (vec![host, equal, mark], Some((2, 2, 0)), cpu_quarter, None),
+            (
+                vec![host, equal, mark],
+                Some((2, 2, 0)),
+                cpu_quarter,
+                None,
+                None,
+            ),
             (
                 vec![complete, same_time, mark],
                 Some((2, 2, 1)),
                 Some("25.0% at -0.000002 ms on line 3"),
                 memory_peak,
+                None,
             ),
         ] {
             let mut events = fs::File::create(root.join("events.jsonl")).unwrap();
@@ -1799,8 +1829,15 @@ mod tests {
             assert_eq!(body.contains("No load samples"), !has_samples);
             assert_eq!(
                 body.contains("Host peaks are omitted"),
-                has_samples && expected.is_none()
+                other_line.is_some(),
+                "{body}"
             );
+            if let Some(line) = other_line {
+                let note = format!(
+                    "\n\nHost peaks are omitted. Line {line} of timeline.csv contains the first load sample not marked as host-wide. The load rows show individual readings."
+                );
+                assert!(body.contains(&note), "{body}");
+            }
             assert_eq!(
                 body.contains("The start time of this CPU sample is unknown."),
                 highest.is_some_and(|reading| !reading.contains(" over ")),
