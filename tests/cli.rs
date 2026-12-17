@@ -339,11 +339,15 @@ fn malformed_session_ids_fail_before_session_discovery() {
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{id:?}");
-        assert!(
-            String::from_utf8(output.stderr)
-                .unwrap()
-                .contains("--session")
-        );
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        for hint in [
+            "--session",
+            "session ID printed by diagnose",
+            "1 to 4294967295",
+            "without a sign or leading zeros",
+        ] {
+            assert!(stderr.contains(hint), "{id:?}: {stderr}");
+        }
         let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(payload["error"], "Invalid arguments");
         assert!(!root.path().join("naberius").exists());

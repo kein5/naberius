@@ -26,7 +26,8 @@ fn seconds(value: &str, min: u8, max: u8) -> Result<u8, String> {
 }
 
 pub(crate) fn parse_session(value: &str) -> Result<u32, &'static str> {
-    const INVALID: &str = "expected the numeric session ID printed by diagnose";
+    const INVALID: &str =
+        "use the session ID printed by diagnose (1 to 4294967295, without a sign or leading zeros)";
     // u32 parsing alone also accepts leading zeros and a plus sign.
     if !matches!(value.as_bytes().first(), Some(b'1'..=b'9')) {
         return Err(INVALID);
