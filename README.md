@@ -77,6 +77,8 @@ If `--target` matches no nodes or several nodes, `doctor` and `diagnose` exit wi
 
 After a forced exit, check `remnants.refused_session_ids` in the `doctor` output. It lists session sockets that refused a connection during the check. An empty list means none refused. If `remnants` is `null`, read `remnants_error` to see why `doctor` could not complete the check. The check sends no marks and removes no sockets.
 
+Before choosing a target, run `pw-link -l` and compare the app’s incoming connections with `naberius doctor --target serial:49 --json` (replace `49` with the app’s serial). If you see only a virtual microphone or mixer, check that your app is actually using the input. Wait until you can identify the receiving node and its source.
+
 **1. Start monitoring.** Find your app in the output from `doctor`. Replace `49` with its current node serial and choose a fresh output directory. If `doctor --target` warns that another node shares the serial, use the same application or node name with `diagnose --target`.
 
 ```sh
