@@ -8,4 +8,4 @@ mkdir -p runs
 base=../naberius-010-release-prep
 exec /usr/bin/python3 "$here/real_mic.py" --binary "$base/head-smoke/debug/naberius" \
   --archive "$base/repo/dist/naberius-v0.1.0-x86_64-unknown-linux-gnu.tar.gz" \
-  --app ../naberius-437-kde-check/dist/ASTAROT/astarot --out runs "$@"
+  --app dist/ASTAROT/astarot --out runs "$@"

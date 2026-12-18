@@ -231,6 +231,45 @@ class Kit(unittest.TestCase):
             run.identify()
         self.assertFalse((self.root / "diagnose.log").exists())
 
+    def test_beta_target_metadata_and_manifest_checks(self):
+        summary = self.page.read_text()
+        self.assertIn("ASTAROT v0.10.0-beta.1", summary)
+        self.assertIn("626b2cdd", summary)
+        self.assertNotIn("0.9.0", summary)
+
+        app_dir = self.root / "ASTAROT"
+        app_dir.mkdir()
+        app = app_dir / "astarot"
+        app.write_bytes(b"app")
+        archive = self.root / "archive.tar.gz"
+        archive.write_bytes(b"archive")
+        manifest = app_dir / "build-manifest.json"
+        digests = {archive: kit.ARCHIVE, self.run_kit.bin: kit.BINARY, app: kit.APP}
+
+        with patch.object(kit, "digest", side_effect=lambda p: digests[p]):
+            with self.assertRaisesRegex(kit.Stop, "build-manifest.jsonがありません"):
+                self.run_kit.run(archive, app)
+
+        manifest.write_text("{")
+        with patch.object(kit, "digest", side_effect=lambda p: digests[p]):
+            with self.assertRaisesRegex(kit.Stop, "読めません"):
+                self.run_kit.run(archive, app)
+
+        manifest.write_text(json.dumps({"version": "0.9.0", "commit": kit.APP_COMMIT, "dirty": False}))
+        with patch.object(kit, "digest", side_effect=lambda p: digests[p]):
+            with self.assertRaisesRegex(kit.Stop, "版かコミット"):
+                self.run_kit.run(archive, app)
+
+        manifest.write_text(json.dumps({"version": kit.APP_VERSION, "commit": kit.APP_COMMIT, "dirty": False}))
+        run = kit.Run(self.root, self.run_kit.bin, "first")
+        digests[run.bin] = kit.BINARY
+        with (patch.object(kit, "digest", side_effect=lambda p: digests[p]),
+              patch.object(run, "cmd", side_effect=["naberius 0.1.0", "1", "2", "3"]),
+              patch("builtins.input", side_effect=["y", "y", "y"])):
+            run.run(archive, app)
+        self.assertTrue(run.verified)
+        self.assertIn("配布物と両実行ファイルの照合済み", self.page.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
