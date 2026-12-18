@@ -1,14 +1,20 @@
+# Version updates wait until the release is 14 days old (cooldown, judgment set 410).
+# Security updates do not wait: GitHub applies cooldown to version updates only.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     commit-message:
       prefix: build(deps)
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 14
     commit-message:
       prefix: ci
