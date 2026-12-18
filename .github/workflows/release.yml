@@ -1,0 +1,44 @@
+name: Draft Linux release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions: {}
+
+jobs:
+  draft:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TARGET: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          version: 2026.11.14
+          install_args: rust python@3.14.10 gh@2.103.2
+          cache_save: false
+      - name: Check tag and build
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(cargo pkgid --locked | cut -d@ -f2)"
+          cargo build --release --locked --target "$TARGET"
+          target/"$TARGET"/release/naberius --version
+      - name: Collect notices and package the binary
+        run: |
+          mkdir dist
+          mise exec python@3.14.10 -- python .github/third-party-licenses.py "$TARGET" > dist/THIRD-PARTY-LICENSES.txt
+          archive="naberius-$GITHUB_REF_NAME-$TARGET.tar.gz"
+          tar -czf "dist/$archive" LICENSE -C dist THIRD-PARTY-LICENSES.txt -C "../target/$TARGET/release" naberius
+          cd dist
+          sha256sum "$archive" THIRD-PARTY-LICENSES.txt > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - name: Create a draft for manual review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mise exec gh@2.103.2 -- gh release create "$GITHUB_REF_NAME" dist/* \
+            --draft --verify-tag --title "Naberius $GITHUB_REF_NAME" --notes-file CHANGELOG.md

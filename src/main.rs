@@ -48,7 +48,7 @@ enum Command {
     #[command(flatten)]
     Inspector(inspector::Inspector),
     /// Explore planned benchmark commands (currently unavailable)
-    #[command(subcommand)]
+    #[command(subcommand, hide = true)]
     Bench(bench::Bench),
 }
 
