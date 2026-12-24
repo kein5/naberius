@@ -365,7 +365,8 @@ impl Graph {
                 if !o.input.is_some_and(|id| nodes.contains(&id)) {
                     continue;
                 }
-                r.from = local(o.output);
+                // PipeWire announces a destroyed node before the links attached to it.
+                r.from = local(o.output).or_else(|| self.visible.get(&r.object_id)?.from);
                 r.to = local(o.input);
             }
             current.insert(r.object_id, r);
@@ -706,6 +707,7 @@ mod tests {
         let initial = graph.changes(3, 0, true);
         assert_eq!(initial.len(), 5);
         assert_eq!(graph.doctor(Some("serial:103"))["links"][0]["from"], 102);
+        let source = graph.identity(2);
 
         graph.update(vec![
             json!({"id":2,"info":null}),
@@ -717,11 +719,6 @@ mod tests {
             json!([{"from":null,"to":103,"state":null}])
         );
         let changes = graph.changes(3, 1, false);
-        let changed = changes
-            .iter()
-            .find(|r| r.kind == Kind::Link && r.op == Op::Change)
-            .unwrap();
-        assert_eq!((changed.from, changed.to), (None, graph.identity(3)));
         assert!(changes.iter().any(|r| r.kind == Kind::Node
             && r.op == Op::Remove
             && Some(r.object_id) == graph.identity(1)));
@@ -729,6 +726,15 @@ mod tests {
             changes
                 .iter()
                 .any(|r| r.kind == Kind::Port && r.op == Op::Add)
+        );
+
+        graph.update(vec![json!({"id":5,"info":null})]);
+        let changes = graph.changes(3, 2, false);
+        assert_eq!(changes.len(), 1);
+        assert_eq!((changes[0].kind, changes[0].op), (Kind::Link, Op::Remove));
+        assert_eq!(
+            (changes[0].from, changes[0].to),
+            (source, graph.identity(3))
         );
     }
 
