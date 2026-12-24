@@ -87,6 +87,8 @@ test ! -e "$XDG_RUNTIME_DIR/naberius/$pid.sock"
 # Keep the switched link intact across a forced exit and a fresh session.
 links=$(pw-link -lI)
 [[ $links == *second:capture_MONO* && $links == *app:playback_MONO* ]]
+nodes=$(pw-cli ls Node)
+[[ $nodes == *'node.name = "app"'* ]]
 # Exercise both mute states, including the source connected to the target.
 mute_state() {
   pw-cli enum-params "$1" Props | awk '/Props:mute / { getline; if ($1 == "Bool") print $2 }'
@@ -293,6 +295,8 @@ pw-link -d second:capture_MONO app:playback_MONO
 pw-link second:capture_MONO app:playback_MONO
 for i in {1..100}; do test -d "$out/reconnect/1" && break; sleep .05; done
 test -d "$out/reconnect/1"
+# No session manager links new streams here, so a recording stream would only show up as a node.
+[[ $(pw-cli ls Node) == "$nodes" ]] || { echo "PipeWire nodes changed during monitoring" >&2; exit 1; }
 [[ $(mute_state mic) == true ]] || { echo "Default input unexpectedly unmuted" >&2; exit 1; }
 kill -INT "$pid"
 status=0
