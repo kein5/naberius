@@ -1050,6 +1050,26 @@ mod tests {
     }
 
     #[test]
+    fn a_link_outliving_its_source_node_still_names_the_source_when_removed() {
+        let mut graph = Graph::default();
+        graph.update(vec![node(1), node(2), link(3, 1, 2)]);
+        graph.changes(2, 0, true);
+        let source = graph.identity(1);
+        let target = graph.identity(2);
+
+        graph.update(vec![json!({"id":1,"info":null})]);
+        let changes = graph.changes(2, 1, false);
+        assert_eq!(changes.len(), 1);
+        assert_eq!((changes[0].kind, changes[0].op), (Kind::Node, Op::Remove));
+
+        graph.update(vec![json!({"id":3,"info":null})]);
+        let changes = graph.changes(2, 2, false);
+        assert_eq!(changes.len(), 1);
+        assert_eq!((changes[0].kind, changes[0].op), (Kind::Link, Op::Remove));
+        assert_eq!((changes[0].from, changes[0].to), (source, target));
+    }
+
+    #[test]
     fn default_reference_requires_a_unique_node_name() {
         let mut graph = Graph::default();
         graph.update(vec![

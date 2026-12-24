@@ -316,3 +316,38 @@ unzip -p "$out/reconnect.zip" timeline.csv | awk -F, -v report="$report" '
            sprintf("%.6f", elapsed) == sprintf("%.6f", finish-start) &&
            index(report, "from " start " ms to " finish " ms."))
   }'
+
+# Recreate the app's source, as when a microphone is unplugged and plugged back in.
+"$bin" diagnose --target app --after 3s --out "$out/replug" &
+pid=$!
+for i in {1..100}; do test -d "$out/replug" && break; sleep .05; done
+test -d "$out/replug"
+"$bin" mark --event dropout --session "$pid"
+pw-cli destroy second
+for i in {1..100}; do
+  [[ $(pw-link -o) == *second:capture_MONO* ]] || break
+  sleep .05
+done
+node second Audio/Source/Virtual
+for i in {1..100}; do
+  [[ $(pw-link -o) == *second:capture_MONO* ]] && break
+  sleep .05
+done
+pw-link second:capture_MONO app:playback_MONO
+for i in {1..100}; do test -d "$out/replug/1" && break; sleep .05; done
+test -d "$out/replug/1"
+kill -INT "$pid"
+status=0
+wait "$pid" || status=$?
+test "$status" = 130
+"$bin" report "$out/replug/1" --redact --out "$out/replug.zip"
+report=$(unzip -p "$out/replug.zip" report.md)
+unzip -p "$out/replug.zip" timeline.csv | awk -F, -v report="$report" '
+  $2=="node" && $6=="remove" { unplugged=$3 }
+  $2=="node" && $6=="add" { plugged=$3 }
+  $2=="link" && $6=="remove" { src=$4; dst=$5; removed=$1 }
+  $2=="link" && $6=="add" { nextsrc=$4; added=$1 }
+  END {
+    note="The link from " src " to " dst " was removed at " removed " ms. A link from " nextsrc " to " dst " was then added at " added " ms."
+    exit !(src!="" && src==unplugged && nextsrc!="" && nextsrc==plugged && index(report, note))
+  }' || { echo "Unplugged source missing from the report" >&2; exit 1; }
