@@ -89,13 +89,19 @@ links=$(pw-link -lI)
 [[ $links == *second:capture_MONO* && $links == *app:playback_MONO* ]]
 nodes=$(pw-cli ls Node)
 [[ $nodes == *'node.name = "app"'* ]]
-# Exercise both mute states, including the source connected to the target.
 mute_state() {
   pw-cli enum-params "$1" Props | awk '/Props:mute / { getline; if ($1 == "Bool") print $2 }'
 }
-pw-cli set-param second Props '{ mute: true }' >/dev/null
+volume_state() {
+  LC_ALL=C pw-cli enum-params "$1" Props | awk '
+    /Props:volume / { getline; if ($1 == "Float") vol=$2 }
+    /Props:channelVolumes / { getline; getline; if ($1 == "Float") ch=$2 }
+    END { if (vol != "" && ch != "") print vol, ch }
+  '
+}
+pw-cli set-param second Props '{ mute: true, volume: 0.75, channelVolumes: [ 0.5 ] }' >/dev/null
 for i in {1..100}; do
-  [[ $(mute_state second) == true ]] && break
+  [[ $(mute_state second) == true && $(volume_state second) == "0.750000 0.500000" ]] && break
   sleep .05
 done
 check_audio_state() {
@@ -105,6 +111,10 @@ check_audio_state() {
   [[ $current == "$links" ]] || { echo "PipeWire links changed during monitoring" >&2; return 1; }
   [[ $(mute_state second) == true && $(mute_state mic) == false ]] || {
     echo "Unexpected virtual input mute state" >&2
+    return 1
+  }
+  [[ $(volume_state second) == "0.750000 0.500000" && $(volume_state mic) == "1.000000 1.000000" ]] || {
+    echo "Unexpected virtual input volume" >&2
     return 1
   }
 }
@@ -283,13 +293,13 @@ before_reconnect=$(pw-link -l)
 pid=$!
 for i in {1..100}; do test -d "$out/reconnect" && break; sleep .05; done
 test -d "$out/reconnect"
-[[ $(mute_state mic) == false ]]
-pw-cli set-param mic Props '{ mute: true }' >/dev/null
+[[ $(mute_state mic) == false && $(volume_state mic) == "1.000000 1.000000" ]]
+pw-cli set-param mic Props '{ mute: true, volume: 0.5, channelVolumes: [ 0.25 ] }' >/dev/null
 for i in {1..100}; do
-  [[ $(mute_state mic) == true ]] && break
+  [[ $(mute_state mic) == true && $(volume_state mic) == "0.500000 0.250000" ]] && break
   sleep .05
 done
-[[ $(mute_state mic) == true ]]
+[[ $(mute_state mic) == true && $(volume_state mic) == "0.500000 0.250000" ]]
 pw-link -d second:capture_MONO app:playback_MONO
 "$bin" mark --event dropout --session "$pid"
 pw-link second:capture_MONO app:playback_MONO
@@ -298,11 +308,19 @@ test -d "$out/reconnect/1"
 # No session manager links new streams here, so a recording stream would only show up as a node.
 [[ $(pw-cli ls Node) == "$nodes" ]] || { echo "PipeWire nodes changed during monitoring" >&2; exit 1; }
 [[ $(mute_state mic) == true ]] || { echo "Default input unexpectedly unmuted" >&2; exit 1; }
+[[ $(volume_state mic) == "0.500000 0.250000" && $(volume_state second) == "0.750000 0.500000" ]] || {
+  echo "Unexpected virtual input volume" >&2
+  exit 1
+}
 kill -INT "$pid"
 status=0
 wait "$pid" || status=$?
 test "$status" = 130
 [[ $(mute_state mic) == true ]] || { echo "Default input unexpectedly unmuted" >&2; exit 1; }
+[[ $(volume_state mic) == "0.500000 0.250000" && $(volume_state second) == "0.750000 0.500000" ]] || {
+  echo "Unexpected virtual input volume" >&2
+  exit 1
+}
 # Recreating the link may give it a new registry ID.
 [[ $(pw-link -l) == "$before_reconnect" ]]
 check_default switched
