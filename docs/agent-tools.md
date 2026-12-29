@@ -8,6 +8,10 @@
 2. Check whether the instructions change meaning. Review any changes to permissions, what data the skill sends outside the system and where it sends it. Check whether the way you fetch the skill changes.
 3. Briefly record the findings for each check. Update the pin in this document only after you have read the diff and recorded the findings.
 
+### Repository skills
+
+- [naberius-release](../skills/naberius-release/SKILL.md) covers the version change, real microphone checks, tag, GitHub draft and public download verification. Both `.agents/skills` and `.claude/skills` point to `skills/`.
+
 ### External pstack skills
 
 This repository does not bundle any pstack skills, including [poteto-mode](https://github.com/backnotprop/pstack/blob/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills/poteto-mode/SKILL.md). At the start of every task that uses one, fetch [backnotprop/pstack](https://github.com/backnotprop/pstack/tree/94ebba6275c36a116d99b2057deb94ae8123bcd4/skills) into a separate directory and check out commit `94ebba6275c36a116d99b2057deb94ae8123bcd4`. Read the applicable `skills/<name>/SKILL.md` files there. The repository owner decides when to change the pinned commit.
