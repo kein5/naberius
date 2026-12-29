@@ -2,7 +2,22 @@
 
 初版の範囲は[設計書 §7](design.md#7-検証順と非目標)、採用済みの方針は[§8](design.md#8-初版の決定事項)に従う。各段階で分かったことは、レビューする人が判断を追えるように PR 本文に残す。
 
-開発と CI で使う Rust、Cocogitto、cargo-deny の版は [mise.toml](../mise.toml) にまとめている。[mise](https://mise.jdx.dev/) を導入し、リポジトリのルートで設定を確認してから `mise trust`、`mise install` を実行する。シェルで mise を有効にしていない場合は、`mise exec -- cargo test --locked` のように実行する。
+開発と CI で使うツールの版は [mise.toml](../mise.toml) にまとめている。[mise](https://mise.jdx.dev/) を導入し、リポジトリのルートで設定を確認してから `mise trust`、`mise install` を実行する。シェルで mise を有効にしていない場合は、`mise exec -- cargo test --locked` のように実行する。
+
+### リポジトリの検査
+
+Linux で次を実行すると CI と同じ検査ができる。履歴の検査には完全なクローン、OSV の照会にはネットワーク接続が必要。
+
+```sh
+mise exec -- hk validate
+mise exec -- hk run pre-commit --all
+mise exec -- gitleaks git --redact --log-opts=HEAD .
+mise exec -- osv-scanner scan source -L Cargo.lock
+```
+
+コミット時にも検査するには、既存のフックを確認し、クローンごとに一度 `mise exec -- hk install` を実行する。コミット時は mise を有効にするか `mise exec -- git commit` を使う。hk の Gitleaks は `--all` でもステージ済みの差分だけを読む。actionlint はワークフローの `run:` を ShellCheck でも検査する。これらの lint は作業ツリーを読むので、部分的にステージした場合は差分を確認する。
+
+hk の更新時は hk.pkl のスキーマも同じ版に合わせる。拡張子のないシェルスクリプトを追加したら hk.pkl の対象に含める。
 
 ## 1. 要件を確認する
 

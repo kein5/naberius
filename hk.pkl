@@ -1,0 +1,31 @@
+// Keep the schema in sync with the hk pin in mise.toml.
+amends "package://github.com/jdx/hk/releases/download/v2.14.0/hk@2.14.0#/Config.pkl"
+
+hooks {
+  ["pre-commit"] {
+    steps {
+      ["gitleaks"] {
+        check = "gitleaks git --pre-commit --staged --redact --no-banner ."
+      }
+      ["actionlint"] {
+        glob = List(".github/workflows/*.yml", ".github/workflows/*.yaml")
+        check = "actionlint -pyflakes= {{files}}"
+      }
+      ["shellcheck"] {
+        glob = List("**/*.sh", "tests/fixtures/**/pw-dump")
+        exclude = List("tests/pipewire.sh", "tests/fixtures/pipewire-tools/pw-dump")
+        check = "shellcheck -- {{files}}"
+      }
+      // The retry loops use i only to count attempts.
+      ["pipewire"] {
+        glob = List("tests/pipewire.sh")
+        check = "shellcheck -e SC2034 -- {{files}}"
+      }
+      // The Rust test writes $0.sh next to its temporary launcher at runtime.
+      ["launcher"] {
+        glob = List("tests/fixtures/pipewire-tools/pw-dump")
+        check = "shellcheck -e SC1090 -- {{files}}"
+      }
+    }
+  }
+}
