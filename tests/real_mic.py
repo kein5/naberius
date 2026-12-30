@@ -196,8 +196,7 @@ class Run:
                 and manifest["stats_available"] is False, "範囲、完了状態、欠落か統計が基準外です。manifest.jsonを確認してください。")
         return folder
 
-    def report(self, folder):
-        self.begin(STEPS[4])
+    def checked_preview(self, folder):
         preview = self.cmd(self.bin, "report", folder, "--preview")
         self.cmd(self.bin, "report", folder, "--redact", "--out", "check.zip")
         self.cmd("unzip", "-t", "check.zip")
@@ -211,7 +210,11 @@ class Run:
         rows = csv.DictReader(io.StringIO(files["timeline.csv"]))
         require([float(r["t_ms"]) for r in rows if r["kind"] == "mark"] == [0],
                 "印の数か時刻が違います。timeline.csvを確認してください。")
-        print(preview)
+        return preview
+
+    def report(self, folder):
+        self.begin(STEPS[4])
+        print(self.checked_preview(folder))
         require(self.ask("実名、機器名、ホームパス、字幕の露出が0件なら y、あれば n", ["y", "n"]) == "y",
                 "露出あり。共有を中止してください。")
         self.record("合格", "ZIP検査エラー0件、3件一致、印1件が0 ms、目視で露出0件")
