@@ -125,6 +125,15 @@ fn read_error(name: &str, err: io::Error) -> io::Error {
     )
 }
 
+fn unexpected_bom(name: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!(
+            "{name} starts with a UTF-8 byte order mark (BOM). Save the file as UTF-8 without a BOM."
+        ),
+    )
+}
+
 fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
     use std::io::Read;
 
@@ -145,6 +154,9 @@ fn read_manifest(mut file: fs::File) -> io::Result<Manifest> {
         };
         io::Error::new(io::ErrorKind::InvalidData, message)
     })?;
+    if input.starts_with('\u{feff}') {
+        return Err(unexpected_bom("manifest.json"));
+    }
     if input.trim_start().is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -395,6 +407,9 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
             };
             io::Error::new(io::ErrorKind::InvalidData, message)
         })?;
+        if index == 0 && line.starts_with('\u{feff}') {
+            return Err(unexpected_bom("events.jsonl"));
+        }
         if line.trim_start().is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -734,11 +749,14 @@ fn files(dir: &Path) -> io::Result<BTreeMap<&'static str, String>> {
     }
     let Some((mark_position, mark_line)) = mark_position else {
         let message = if last.is_none() {
-            "events.jsonl is empty. Check that the capture was fully saved or copied."
-        } else if mark_lines.is_empty() {
-            "events.jsonl contains no mark rows. Check that the capture was fully saved or copied."
+            "events.jsonl is empty. Check that the capture was fully saved or copied.".to_owned()
+        } else if let Some(line) = mark_lines.values().min() {
+            format!(
+                "No mark in events.jsonl matches mark_id in manifest.json. The first mark is on line {line} of events.jsonl. Check that both files came from the same saved mark."
+            )
         } else {
-            "No mark in events.jsonl matches mark_id in manifest.json. Check that both files came from the same saved mark."
+            "events.jsonl contains no mark rows. Check that the capture was fully saved or copied."
+                .to_owned()
         };
         return Err(io::Error::new(io::ErrorKind::InvalidData, message));
     };
@@ -1575,6 +1593,51 @@ mod tests {
                 let message = err.to_string();
                 assert!(message.starts_with(&format!("{expected}.")), "{message}");
                 assert!(!message.contains("SECRET"));
+                assert!(!zip.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn leading_utf8_bom_identifies_the_capture_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let zip = root.join("report.zip");
+        let manifest = json!({"schema_version":1,"mark_id":1,"requested_ns":[-1000000000,0],
+            "actual_ns":[-1,0],"stats_available":false,"gaps":0,"stop":"complete"})
+        .to_string();
+        let mark = serde_json::to_string(&Record::new(0, Kind::Mark, Op::Dropout, 1)).unwrap();
+        fs::write(root.join("manifest.json"), &manifest).unwrap();
+        fs::write(root.join("events.jsonl"), format!("{mark}\n")).unwrap();
+        run(root, None).unwrap();
+        let bom = |name| {
+            format!(
+                "{name} starts with a UTF-8 byte order mark (BOM). Save the file as UTF-8 without a BOM."
+            )
+        };
+        for (header, rows, expected) in [
+            (
+                format!("\u{feff}{manifest}"),
+                format!("{mark}\n"),
+                bom("manifest.json"),
+            ),
+            (
+                manifest.clone(),
+                format!("\u{feff}{mark}\n"),
+                bom("events.jsonl"),
+            ),
+            (
+                manifest.clone(),
+                format!("{mark}\n\u{feff}{mark}\n"),
+                "JSON parse error in events.jsonl at line 2, column 1".to_owned(),
+            ),
+        ] {
+            fs::write(root.join("manifest.json"), header).unwrap();
+            fs::write(root.join("events.jsonl"), rows).unwrap();
+            for dest in [None, Some(zip.as_path())] {
+                let err = run(root, dest).unwrap_err();
+                assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+                assert_eq!(err.to_string(), expected);
                 assert!(!zip.exists());
             }
         }
@@ -3568,9 +3631,29 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let zip = root.join("report.zip");
-        let mark = Record::new(0, Kind::Mark, Op::Dropout, 993811);
-        fs::write(root.join("events.jsonl"), json!(mark).to_string()).unwrap();
-        for (id, gaps, field) in [(987654, 0, "mark_id"), (993811, 1, "gaps")] {
+        let node = Record::new(0, Kind::Node, Op::Snapshot, 1);
+        let mark = |id| Record::new(0, Kind::Mark, Op::Dropout, id);
+        let mismatch = |line: usize| {
+            format!(
+                "No mark in events.jsonl matches mark_id in manifest.json. The first mark is on line {line} of events.jsonl. Check that both files came from the same saved mark."
+            )
+        };
+        for (records, id, gaps, expected) in [
+            (vec![mark(993811)], 987654, 0, Some(mismatch(1))),
+            (
+                vec![node, mark(993813), mark(993812)],
+                987654,
+                0,
+                Some(mismatch(2)),
+            ),
+            (vec![mark(993811)], 993811, 1, None),
+        ] {
+            let mut rows = String::new();
+            for (seq, mut row) in (1..).zip(records) {
+                row.seq = seq;
+                writeln!(rows, "{}", json!(row)).unwrap();
+            }
+            fs::write(root.join("events.jsonl"), rows).unwrap();
             let manifest = json!({"schema_version":1,"mark_id":id,"requested_ns":[-1000000000,0],
                 "actual_ns":[0,0],"stats_available":false,"gaps":gaps,"stop":"complete"});
             fs::write(root.join("manifest.json"), manifest.to_string()).unwrap();
@@ -3578,10 +3661,14 @@ mod tests {
                 let err = run(root, out).unwrap_err();
                 assert_eq!(err.kind(), io::ErrorKind::InvalidData);
                 let message = err.to_string();
-                for name in ["manifest.json", "events.jsonl", field] {
-                    assert!(message.contains(name), "{message}");
+                if let Some(expected) = &expected {
+                    assert_eq!(&message, expected);
+                } else {
+                    for name in ["manifest.json", "events.jsonl", "gaps"] {
+                        assert!(message.contains(name), "{message}");
+                    }
                 }
-                assert!(!message.contains("993811") && !message.contains("987654"));
+                assert!(!message.contains("99381") && !message.contains("987654"));
             }
             assert!(!zip.exists());
         }
