@@ -1,6 +1,8 @@
 # 仮想マイクで Naberius の監視と保存を確認する
 
-Linux 版 ASTAROT 0.10.0-beta.1（`626b2cdd`）では、マイクを選べても音量チェックで `DEVICE_NO_MIC` が出ます。録音開始時に `Target::Device` を渡すと、Linux のマイク分岐が `AsrCaptureWindowsOnly` を返すためです。仮想マイクを選ぶだけでも同じ分岐を通ります。
+確認対象は [ASTAROT 0.12.0](https://github.com/kein5/astarot/releases/tag/v0.12.0) の Linux x64 版 tar.gz（`06a7fc0d`）です。実機用キットは展開した実行ファイルの SHA-256 と、同じフォルダーにある `build-manifest.json` の版、コミット、未変更の状態を照合します。AppImage 内の実行ファイルは照合対象外です。
+
+音量チェックでは、PipeWire の入力を選択済みでも `DEVICE_NO_MIC` が出ます。0.12.0 の [入力一覧](https://github.com/kein5/astarot/blob/v0.12.0/native/audio-routing/src/graph.rs#L287)は入力に `node_name` を設定します。[音量チェック](https://github.com/kein5/astarot/blob/v0.12.0/native/core/src/controller/transcription.rs#L689)はこの値があるマイクを除外するため、録音を始める前に止まります。
 
 そこで、発声を強弱のあるテスト信号に、受信側を `pw-record` に置き換えます。Naberius は実際の PipeWire の接続を監視します。[配布版と実機の確認](inspector-0.1.0.md)とは結果を分けてください。実機の音質、ASTAROT のメーター、USB の再認識、KDE の表示、初めて使う人の操作は判定できません。
 

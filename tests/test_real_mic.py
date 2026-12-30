@@ -231,11 +231,11 @@ class Kit(unittest.TestCase):
             run.identify()
         self.assertFalse((self.root / "diagnose.log").exists())
 
-    def test_beta_target_metadata_and_manifest_checks(self):
+    def test_release_target_metadata_and_manifest_checks(self):
         summary = self.page.read_text()
-        self.assertIn("ASTAROT v0.10.0-beta.1", summary)
-        self.assertIn("626b2cdd", summary)
-        self.assertNotIn("0.9.0", summary)
+        self.assertIn("ASTAROT v0.12.0", summary)
+        self.assertIn("06a7fc0d", summary)
+        self.assertNotIn("0.10.0-beta.1", summary)
 
         app_dir = self.root / "ASTAROT"
         app_dir.mkdir()
@@ -255,7 +255,7 @@ class Kit(unittest.TestCase):
             with self.assertRaisesRegex(kit.Stop, "読めません"):
                 self.run_kit.run(archive, app)
 
-        manifest.write_text(json.dumps({"version": "0.9.0", "commit": kit.APP_COMMIT, "dirty": False}))
+        manifest.write_text(json.dumps({"version": "0.10.0-beta.1", "commit": kit.APP_COMMIT, "dirty": False}))
         with patch.object(kit, "digest", side_effect=lambda p: digests[p]):
             with self.assertRaisesRegex(kit.Stop, "版かコミット"):
                 self.run_kit.run(archive, app)

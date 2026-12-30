@@ -20,11 +20,11 @@ from datetime import datetime
 HEAD = "157b4c579c3f1744e455d1b8f8e6387a56e3cd34"
 ARCHIVE = "628144dfd8d69aa9e1ae289e43e9ed22a636ff3de8d50475e05e777c09d17e98"
 BINARY = "c91c00e56abdcb4c650a3dde95ca4ae36fa115ace877e690b881fbe60a82fdc1"
-APP_VERSION = "0.10.0-beta.1"
-APP_TAG = "v0.10.0-beta.1"
-APP_COMMIT = "626b2cdde82018c7924c40519c9bbd39a9bdb8e3"
+APP_VERSION = "0.12.0"
+APP_TAG = "v0.12.0"
+APP_COMMIT = "06a7fc0dc45f07056988d40b9b49392bb11fcc4d"
 APP_URL = f"https://github.com/kein5/astarot/releases/tag/{APP_TAG}"
-APP = "6e8303606c598817ac41dd4abe090d8a1dd6f99147366e566f68505ef250dc3f"
+APP = "785d8f92cb62d23d372dd0025e703468c56d01c21147b9dab026bf83d96c10f0"
 STEPS = ["対象と入力", "監視開始", "印と終了", "保存範囲", "匿名化ZIP", "設定と配線"]
 ROUNDS = ["normal", "soak", "unplug", "default", "mute", "reconnect", "first"]
 OS_HELP = "OSで実マイクを確認できません。マイクの接続を確認してください。"
@@ -378,7 +378,7 @@ class Run:
             manifest.get("version") == APP_VERSION
             and manifest.get("commit") == APP_COMMIT
             and manifest.get("dirty") is False,
-            "ASTAROTの版かコミットが違います。公式beta.1の展開物を指定してください。",
+            f"ASTAROTの版かコミットが違います。公式 {APP_VERSION} の Linux 版 tar.gz の展開物を指定してください。",
         )
         self.verified = True
         require(self.cmd(self.bin, "--version").strip() == "naberius 0.1.0", "版が違います。配布物を確認してください。")
