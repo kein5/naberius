@@ -20,7 +20,11 @@ from datetime import datetime
 HEAD = "157b4c579c3f1744e455d1b8f8e6387a56e3cd34"
 ARCHIVE = "628144dfd8d69aa9e1ae289e43e9ed22a636ff3de8d50475e05e777c09d17e98"
 BINARY = "c91c00e56abdcb4c650a3dde95ca4ae36fa115ace877e690b881fbe60a82fdc1"
-APP = "ddb69469f2c8f6547d34a8c09fc49a14a01ab5df00c1c629ed61c0215478777b"
+APP_VERSION = "0.12.0"
+APP_TAG = "v0.12.0"
+APP_COMMIT = "06a7fc0dc45f07056988d40b9b49392bb11fcc4d"
+APP_URL = f"https://github.com/kein5/astarot/releases/tag/{APP_TAG}"
+APP = "785d8f92cb62d23d372dd0025e703468c56d01c21147b9dab026bf83d96c10f0"
 STEPS = ["対象と入力", "監視開始", "印と終了", "保存範囲", "匿名化ZIP", "設定と配線"]
 ROUNDS = ["normal", "soak", "unplug", "default", "mute", "reconnect", "first"]
 OS_HELP = "OSで実マイクを確認できません。マイクの接続を確認してください。"
@@ -81,7 +85,7 @@ class Run:
         lines = [self.warning, f"# ASTAROT 実マイク確認　{title}", self.started,
                  f"機器　{self.device}", f"Naberius 0.1.0　{HEAD}",
                  f"配布物 SHA-256　{ARCHIVE}", f"実行ファイル SHA-256　{BINARY}",
-                 f"[ASTAROT v0.9.0](https://github.com/kein5/astarot/releases/tag/v0.9.0) SHA-256　{APP}",
+                 f"[ASTAROT {APP_TAG}]({APP_URL})（{APP_COMMIT[:8]}） SHA-256　{APP}",
                  "配布物と両実行ファイルの照合済み" if self.verified else "上記は予定値。照合未完了",
                  "", "項目|判定|実測と理由|日時", "---|---|---|---"]
         for label in labels:
@@ -155,7 +159,7 @@ class Run:
         if graph.default != self.name:
             if self.ask("既定と違います。ASTAROTでこの入力を指定済みなら y、違えば n", ["y", "n"]) == "n":
                 raise Pending("既定と指定が異なります。ASTAROTの入力指定を確認してください。")
-        answer = self.ask("配布版0.9.0で音量確認を開始。受信中は y、DEVICE_NO_MIC は e、その他は n", ["y", "e", "n"])
+        answer = self.ask(f"配布版{APP_VERSION}で音量確認を開始。受信中は y、DEVICE_NO_MIC は e、その他は n", ["y", "e", "n"])
         if answer == "n":
             raise Pending("音量確認が未完了です。配布版の画面を確認してください。")
         self.before = self.snapshot()
@@ -192,8 +196,7 @@ class Run:
                 and manifest["stats_available"] is False, "範囲、完了状態、欠落か統計が基準外です。manifest.jsonを確認してください。")
         return folder
 
-    def report(self, folder):
-        self.begin(STEPS[4])
+    def checked_preview(self, folder):
         preview = self.cmd(self.bin, "report", folder, "--preview")
         self.cmd(self.bin, "report", folder, "--redact", "--out", "check.zip")
         self.cmd("unzip", "-t", "check.zip")
@@ -207,7 +210,11 @@ class Run:
         rows = csv.DictReader(io.StringIO(files["timeline.csv"]))
         require([float(r["t_ms"]) for r in rows if r["kind"] == "mark"] == [0],
                 "印の数か時刻が違います。timeline.csvを確認してください。")
-        print(preview)
+        return preview
+
+    def report(self, folder):
+        self.begin(STEPS[4])
+        print(self.checked_preview(folder))
         require(self.ask("実名、機器名、ホームパス、字幕の露出が0件なら y、あれば n", ["y", "n"]) == "y",
                 "露出あり。共有を中止してください。")
         self.record("合格", "ZIP検査エラー0件、3件一致、印1件が0 ms、目視で露出0件")
@@ -360,6 +367,19 @@ class Run:
             actual = digest(file)
             self.log(str(file), actual)
             require(actual == expected, "ハッシュが違います。準備時の配布物を指定してください。")
+        manifest_path = app.parent / "build-manifest.json"
+        require(manifest_path.is_file(), "ASTAROTのbuild-manifest.jsonがありません。展開した配布フォルダーを指定してください。")
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except json.JSONDecodeError as error:
+            raise Stop("ASTAROTのbuild-manifest.jsonを読めません。配布物を展開し直してください。") from error
+        self.log(str(manifest_path), manifest.get("version"), manifest.get("commit"), manifest.get("dirty"))
+        require(
+            manifest.get("version") == APP_VERSION
+            and manifest.get("commit") == APP_COMMIT
+            and manifest.get("dirty") is False,
+            f"ASTAROTの版かコミットが違います。公式 {APP_VERSION} の Linux 版 tar.gz の展開物を指定してください。",
+        )
         self.verified = True
         require(self.cmd(self.bin, "--version").strip() == "naberius 0.1.0", "版が違います。配布物を確認してください。")
         for command in ["plasmashell", "pipewire", "wireplumber"]:
