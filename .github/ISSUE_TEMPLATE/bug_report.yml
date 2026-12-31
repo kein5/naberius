@@ -1,0 +1,79 @@
+name: Bug report / 不具合の報告
+description: Something in Naberius does not work as expected. / Naberius が期待どおりに動かない。
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Japanese. 英語でも日本語でも構いません。
+        Report vulnerabilities [privately](https://github.com/kein5/naberius/security/advisories/new). / 脆弱性は[非公開で報告](https://github.com/kein5/naberius/security/advisories/new)してください。
+  - type: input
+    id: version
+    attributes:
+      label: Naberius version / 版
+      description: Run `naberius --version` and paste the output. / `naberius --version` の出力を貼り付けてください。
+      placeholder: "naberius 0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system / OS
+      options:
+        - Linux
+        - Other / その他
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected feature / 対象の機能
+      multiple: true
+      options:
+        - Audio devices / 音声デバイス
+        - CLI
+        - Configuration / 設定
+        - Documentation / 文書
+        - Other / その他
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened and what did you expect? / 起きたことと期待した動作
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 再現手順
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment details / 環境の詳細
+      description: Linux distribution and version, PipeWire version, audio devices and affected apps. / Linux のディストリビューションと版、PipeWire の版、音声デバイス、問題が起きたアプリなど。
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log output / ログ
+      description: |
+        Paste any relevant command output or logs. Remove personal information first.
+        関係するコマンドの出力やログがあれば、個人情報を取り除いてから貼り付けてください。
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks / 確認
+      options:
+        - label: I searched existing issues. / 既存の Issue を検索しました。
+          required: true
